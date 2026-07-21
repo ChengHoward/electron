@@ -3405,6 +3405,47 @@ describe('webContents module', { retry: 0 }, () => {
     });
   });
 
+  describe('dispatchMouseEvent(params)', () => {
+    afterEach(closeAllWindows);
+
+    it('dispatches a trusted click without debugger.attach', async () => {
+      const w = new BrowserWindow({
+        show: true,
+        width: 400,
+        height: 300,
+        webPreferences: { nodeIntegration: true, contextIsolation: false }
+      });
+      await w.loadURL(`data:text/html,<!DOCTYPE html>
+<button id="b" style="position:absolute;left:40px;top:40px;width:120px;height:40px">click</button>
+<script>
+  const { ipcRenderer } = require('electron');
+  document.getElementById('b').addEventListener('click', (e) => {
+    ipcRenderer.send('dispatch-mouse-clicked', e.isTrusted, e.type);
+  });
+</script>`);
+
+      const clicked = once(ipcMain, 'dispatch-mouse-clicked');
+      await w.webContents.dispatchMouseEvent({
+        type: 'mousePressed',
+        x: 100,
+        y: 60,
+        button: 'left',
+        clickCount: 1
+      });
+      await w.webContents.dispatchMouseEvent({
+        type: 'mouseReleased',
+        x: 100,
+        y: 60,
+        button: 'left',
+        clickCount: 1
+      });
+      const [, isTrusted, eventType] = await clicked;
+      expect(isTrusted).toBe(true);
+      expect(eventType).toBe('click');
+      expect(w.webContents.debugger.isAttached()).toBe(false);
+    });
+  });
+
   describe('device emulation', () => {
     afterEach(closeAllWindows);
 
