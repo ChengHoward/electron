@@ -6,6 +6,12 @@
  */
 
 declare namespace Electron {
+  interface LoadURLWithResponseOptions {
+    statusCode?: number;
+    headers?: Record<string, string>;
+    body?: string | Buffer;
+  }
+
   interface App {
     setVersion(version: string): void;
     setDesktopName(name: string): void;
@@ -81,6 +87,14 @@ declare namespace Electron {
 
   interface WebContents {
     _setConsoleMessageObserved(observed: boolean): void;
+    _loadURLWithResponse(
+      url: string,
+      response: ElectronInternal.LoadURLWithResponseOptions
+    ): void;
+    loadURLWithResponse(
+      url: string,
+      response: ElectronInternal.LoadURLWithResponseOptions
+    ): Promise<void>;
     getOwnerBrowserWindow(): Electron.BrowserWindow | null;
     getLastWebPreferences(): Electron.WebPreferences | null;
     _getProcessMemoryInfo(processId?: number): Electron.ProcessMemoryInfo;
@@ -175,6 +189,10 @@ declare namespace Electron {
   // Deprecated / undocumented BrowserWindow methods
   interface BrowserWindow {
     getURL(): string;
+    loadURLWithResponse(
+      url: string,
+      response: ElectronInternal.LoadURLWithResponseOptions
+    ): Promise<void>;
     send(channel: string, ...args: any[]): void;
     openDevTools(options?: Electron.OpenDevToolsOptions): void;
     closeDevTools(): void;
