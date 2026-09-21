@@ -361,6 +361,9 @@ class WebContents final : public gin::Wrappable<WebContents>,
   // querySelectorDeep + trusted dispatchMouseEvent click at element center.
   v8::Local<v8::Promise> ClickSelector(gin::Arguments* args);
 
+  // CDP DOM.setFileInputFiles equivalent without attaching the debugger.
+  v8::Local<v8::Promise> SetFileInputFiles(gin::Arguments* args);
+
   // CDP Input.dispatchKeyEvent equivalent without attaching the debugger.
   v8::Local<v8::Promise> DispatchKeyEvent(gin::Arguments* args);
 
