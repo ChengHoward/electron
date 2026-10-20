@@ -323,6 +323,8 @@ declare namespace ElectronInternal {
     once(channel: string, listener: (event: IpcMainInternalEvent, ...args: any[]) => void): this;
   }
 
+  type LoadURLWithResponseOptions = Electron.LoadURLWithResponseOptions;
+
   type PageSize = {
     width: number;
     height: number;
