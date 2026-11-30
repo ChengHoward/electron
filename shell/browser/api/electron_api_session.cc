@@ -1110,7 +1110,7 @@ void Session::SetUserAgent(const std::string& user_agent,
 
   // Broadcast to all WebContents in this session so renderer preferences and
   // browser-side URLLoaderThrottle overrides stay aligned with CDP behavior.
-  for (auto* contents : WebContents::GetWebContentsList()) {
+  for (const auto& contents : WebContents::GetWebContentsList()) {
     content::WebContents* web_contents = contents->web_contents();
     if (!web_contents)
       continue;

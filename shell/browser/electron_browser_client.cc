@@ -839,7 +839,7 @@ ElectronBrowserClient::GetExtraCreateNewWindowReplyData(
     content::RenderFrameHost* new_window_main_frame,
     const GURL& target_url) {
   // A window.open() popup's synchronous about:blank fires
-  // DidCreateScriptContext 鈥?and runs the preload 鈥?before any async push can
+  // DidCreateScriptContext —and runs the preload —before any async push can
   // land. We've just run setWindowOpenHandler so the popup's WebContents has
   // its (possibly overridden) preload set; attach it to the reply.
   //
@@ -864,7 +864,7 @@ ElectronBrowserClient::GetExtraCreateNewWindowReplyData(
         new_window_main_frame, GURL(url::kAboutBlankURL),
         new_window_main_frame->GetLastCommittedOrigin());
   }
-  // Opaque blob 鈥?Chromium can't depend on Electron's mojom types.
+  // Opaque blob —Chromium can't depend on Electron's mojom types.
   return mojo_base::BigBuffer(mojom::RendererStartupData::Serialize(&data));
 }
 
@@ -874,7 +874,7 @@ ElectronBrowserClient::GetServiceWorkerStartupData(
     const GURL& scope) {
   // Only the service-worker preload realm consumes this, and it's only created
   // when SW preloads are registered. Skip the asar reads + serialization
-  // otherwise 鈥?this runs on every service worker start.
+  // otherwise —this runs on every service worker start.
   auto* session_prefs = SessionPreferences::FromBrowserContext(browser_context);
   if (!session_prefs || !session_prefs->HasServiceWorkerPreloadScript(scope))
     return std::nullopt;

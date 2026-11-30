@@ -1,17 +1,15 @@
 {
   "compilerOptions": {
-      "module": "commonjs",
-      "lib": [
-          "es6",
-          "dom"
-      ],
-      "typeRoots" : ["../../node_modules/@types"],
-      "strict": true,
-      "noEmit": true,
-      "forceConsistentCasingInFileNames": true
+    "module": "commonjs",
+    "lib": ["es6", "dom"],
+    "typeRoots": ["../../node_modules/@types"],
+    "strict": true,
+    "noEmit": true,
+    "forceConsistentCasingInFileNames": true
   },
   "files": [
     "electron/main.ts",
+    "electron/input-sequence.ts",
     "electron/renderer.ts",
     "electron/utility.ts",
     "../../electron.d.ts"

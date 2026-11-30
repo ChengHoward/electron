@@ -865,7 +865,7 @@ describe('session module', { retry: 0 }, () => {
         password: 'p@ss word'
       });
       const httpProxy = await customSession.resolveProxy('http://example.com/');
-      expect(httpProxy).to.equal('PROXY myproxy:80');
+      expect(httpProxy).toBe('PROXY myproxy:80');
 
       await customSession.setProxy({
         mode: 'fixed_servers',
@@ -874,7 +874,7 @@ describe('session module', { retry: 0 }, () => {
         password: 'pass'
       });
       const socksProxy = await customSession.resolveProxy('http://example.com/');
-      expect(socksProxy).to.equal('SOCKS5 127.0.0.1:1080');
+      expect(socksProxy).toBe('SOCKS5 127.0.0.1:1080');
     });
 
     it('allows removing the implicit bypass rules for localhost', async () => {
@@ -2445,14 +2445,14 @@ describe('session module', { retry: 0 }, () => {
       await w.loadURL(`data:text/html,<iframe src="${crossOriginIframe}"></iframe>`);
 
       await waitUntil(() => iframeUserAgent !== undefined);
-      expect(iframeUserAgent).to.equal(userAgent);
+      expect(iframeUserAgent).toBe(userAgent);
       server.close();
     });
 
     it('can override navigator.platform and userAgentMetadata', async () => {
       const ses = session.fromPartition('' + Math.random());
       const ua =
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
       ses.setUserAgent(ua, {
         platform: 'Win32',
         userAgentMetadata: {
@@ -2469,10 +2469,11 @@ describe('session module', { retry: 0 }, () => {
       const w = new BrowserWindow({ show: false, webPreferences: { session: ses } });
       await w.loadURL('data:text/html,ok');
       const platform = await w.webContents.executeJavaScript('navigator.platform');
-      expect(platform).to.equal('Win32');
+      expect(platform).toBe('Win32');
       const brands = await w.webContents.executeJavaScript(
-          'navigator.userAgentData && navigator.userAgentData.brands.map(b => b.brand)');
-      expect(brands).to.include('TestBrand');
+        'navigator.userAgentData && navigator.userAgentData.brands.map(b => b.brand)'
+      );
+      expect(brands).toContain('TestBrand');
     });
 
     it('can disable Sec-CH-UA via userAgentMetadata: null', async () => {
@@ -2491,10 +2492,9 @@ describe('session module', { retry: 0 }, () => {
       const { url } = await listen(server);
       const w = new BrowserWindow({ show: false, webPreferences: { session: ses } });
       await w.loadURL(url);
-      expect(requestHeaders['User-Agent'] || requestHeaders['user-agent']).to.equal('CustomUA/1.0');
-      const hasSecChUa = Object.keys(requestHeaders).some(
-          (k) => k.toLowerCase().startsWith('sec-ch-ua'));
-      expect(hasSecChUa).to.be.false();
+      expect(requestHeaders['User-Agent'] || requestHeaders['user-agent']).toBe('CustomUA/1.0');
+      const hasSecChUa = Object.keys(requestHeaders).some((k) => k.toLowerCase().startsWith('sec-ch-ua'));
+      expect(hasSecChUa).toBe(false);
       server.close();
     });
   });

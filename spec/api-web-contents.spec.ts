@@ -3427,15 +3427,13 @@ describe('webContents module', { retry: 0 }, () => {
       const clicked = once(ipcMain, 'dispatch-mouse-clicked');
       await w.webContents.dispatchMouseEvent({
         type: 'mousePressed',
-        x: 100,
-        y: 60,
+        position: { x: 100, y: 60 },
         button: 'left',
         clickCount: 1
       });
       await w.webContents.dispatchMouseEvent({
         type: 'mouseReleased',
-        x: 100,
-        y: 60,
+        position: { x: 100, y: 60 },
         button: 'left',
         clickCount: 1
       });
@@ -3551,6 +3549,10 @@ describe('webContents module', { retry: 0 }, () => {
       }
       expect([...seen]).not.toContain('green');
     });
+  });
+
+  describe('dispatchMouseEvent pen input', () => {
+    afterEach(closeAllWindows);
 
     it('accepts optional pointerType and pen properties', async () => {
       const w = new BrowserWindow({
@@ -3571,8 +3573,7 @@ describe('webContents module', { retry: 0 }, () => {
       const down = once(ipcMain, 'dispatch-pen-down');
       await w.webContents.dispatchMouseEvent({
         type: 'mousePressed',
-        x: 100,
-        y: 60,
+        position: { x: 100, y: 60 },
         button: 'left',
         clickCount: 1,
         pointerType: 'pen',
@@ -3582,12 +3583,12 @@ describe('webContents module', { retry: 0 }, () => {
         twist: 90
       });
       const [, isTrusted, pointerType, pressure, tiltX, tiltY, twist] = await down;
-      expect(isTrusted).to.be.true();
-      expect(pointerType).to.equal('pen');
-      expect(pressure).to.be.closeTo(0.6, 0.01);
-      expect(tiltX).to.equal(15);
-      expect(tiltY).to.equal(-10);
-      expect(twist).to.equal(90);
+      expect(isTrusted).toBe(true);
+      expect(pointerType).toBe('pen');
+      expect(Math.abs(pressure - 0.6)).toBeLessThanOrEqual(0.01);
+      expect(tiltX).toBe(15);
+      expect(tiltY).toBe(-10);
+      expect(twist).toBe(90);
     });
   });
 
@@ -3610,22 +3611,21 @@ describe('webContents module', { retry: 0 }, () => {
   window.__closedRoot = root;
 </script>`);
 
-      const viaPage = await w.webContents.executeJavaScript(
-        'document.querySelector("#inner")');
-      expect(viaPage).to.equal(null);
+      const viaPage = await w.webContents.executeJavaScript('document.querySelector("#inner")');
+      expect(viaPage).toBe(null);
 
       const el = await w.webContents.querySelectorDeep('#inner');
-      expect(el).to.not.equal(null);
-      expect(el.backendNodeId).to.be.a('number').that.is.above(0);
-      expect(el.tagName.toLowerCase()).to.equal('button');
-      expect(el.width).to.be.above(0);
-      expect(el.height).to.be.above(0);
-      expect(w.webContents.debugger.isAttached()).to.be.false();
+      if (el === null) throw new Error('Native query did not find the expected element');
+      expect(el.backendNodeId).toBeGreaterThan(0);
+      expect(el.tagName.toLowerCase()).toBe('button');
+      expect(el.width).toBeGreaterThan(0);
+      expect(el.height).toBeGreaterThan(0);
+      expect(w.webContents.debugger.isAttached()).toBe(false);
 
       const box = await w.webContents.getNodeBoxModel(el.backendNodeId);
-      expect(box).to.not.equal(null);
-      expect(box.backendNodeId).to.equal(el.backendNodeId);
-      expect(box.width).to.be.closeTo(el.width, 1);
+      if (box === null) throw new Error('Native query did not return a box model');
+      expect(box.backendNodeId).toBe(el.backendNodeId);
+      expect(Math.abs(box.width - el.width)).toBeLessThanOrEqual(1);
     });
 
     it('clicks a closed-shadow target with a trusted event', async () => {
@@ -3650,8 +3650,8 @@ describe('webContents module', { retry: 0 }, () => {
       const clicked = once(ipcMain, 'shadow-clicked');
       await w.webContents.clickSelector('#inner');
       const [, isTrusted] = await clicked;
-      expect(isTrusted).to.be.true();
-      expect(w.webContents.debugger.isAttached()).to.be.false();
+      expect(isTrusted).toBe(true);
+      expect(w.webContents.debugger.isAttached()).toBe(false);
     });
 
     it('supports the >>> pierce combinator', async () => {
@@ -3669,8 +3669,8 @@ describe('webContents module', { retry: 0 }, () => {
 </script>`);
 
       const el = await w.webContents.querySelectorDeep('#host >>> .x', { pierce: false });
-      expect(el).to.not.equal(null);
-      expect(el.tagName.toLowerCase()).to.equal('span');
+      if (el === null) throw new Error('Native query did not find the expected element');
+      expect(el.tagName.toLowerCase()).toBe('span');
     });
   });
 
@@ -3681,7 +3681,7 @@ describe('webContents module', { retry: 0 }, () => {
 <iframe class="a" srcdoc="<p>none</p>"></iframe>
 <iframe class="b" srcdoc="<div id=&quot;host&quot;></div><script>const host=document.getElementById('host');const root=host.attachShadow({mode:'closed'});root.innerHTML='<input type=&quot;checkbox&quot; id=&quot;box&quot;>';</script>"></iframe>`;
 
-    async function loadFrames(w) {
+    async function loadFrames(w: BrowserWindow) {
       await w.loadURL('data:text/html,' + encodeURIComponent(framePage));
       await w.webContents.executeJavaScript(`new Promise((resolve) => {
         const frame = document.querySelector('iframe.b');
@@ -3702,33 +3702,29 @@ describe('webContents module', { retry: 0 }, () => {
       const w = new BrowserWindow({ show: true, width: 400, height: 300 });
       await loadFrames(w);
 
-      const missed = await w.webContents.querySelectorDeep(
-        'iframe.b input[type="checkbox"]');
-      expect(missed).to.equal(null);
+      const missed = await w.webContents.querySelectorDeep('iframe.b input[type="checkbox"]');
+      expect(missed).toBe(null);
 
-      const el = await w.webContents.querySelectorAcrossDocuments(
-        'iframe.b input[type="checkbox"]');
-      expect(el).to.not.equal(null);
-      expect(el.tagName.toLowerCase()).to.equal('input');
-      expect(el.width).to.be.greaterThan(0);
-      expect(el.height).to.be.greaterThan(0);
+      const el = await w.webContents.querySelectorAcrossDocuments('iframe.b input[type="checkbox"]');
+      if (el === null) throw new Error('Native query did not find the expected element');
+      expect(el.tagName.toLowerCase()).toBe('input');
+      expect(el.width).toBeGreaterThan(0);
+      expect(el.height).toBeGreaterThan(0);
     });
 
     it('does not use an iframe the selector did not name', async () => {
       const w = new BrowserWindow({ show: true, width: 400, height: 300 });
       await loadFrames(w);
-      const el = await w.webContents.querySelectorAcrossDocuments(
-        'iframe.a input[type="checkbox"]');
-      expect(el).to.equal(null);
+      const el = await w.webContents.querySelectorAcrossDocuments('iframe.a input[type="checkbox"]');
+      expect(el).toBe(null);
     });
 
     it('searches descendant frames when the selector has no iframe hop', async () => {
       const w = new BrowserWindow({ show: true, width: 400, height: 300 });
       await loadFrames(w);
-      const el = await w.webContents.querySelectorAcrossDocuments(
-        'input[type="checkbox"]');
-      expect(el).to.not.equal(null);
-      expect(el.tagName.toLowerCase()).to.equal('input');
+      const el = await w.webContents.querySelectorAcrossDocuments('input[type="checkbox"]');
+      if (el === null) throw new Error('Native query did not find the expected element');
+      expect(el.tagName.toLowerCase()).toBe('input');
     });
   });
 
@@ -3750,9 +3746,7 @@ describe('webContents module', { retry: 0 }, () => {
     ipcRenderer.send('dispatch-key-input', e.isTrusted, e.target.value);
   });
 </script>`);
-      await w.webContents.executeJavaScript(
-        'document.getElementById("i").focus()'
-      );
+      await w.webContents.executeJavaScript('document.getElementById("i").focus()');
 
       const typed = once(ipcMain, 'dispatch-key-input');
       await w.webContents.dispatchKeyEvent({
@@ -3778,9 +3772,9 @@ describe('webContents module', { retry: 0 }, () => {
         windowsVirtualKeyCode: 65
       });
       const [, isTrusted, value] = await typed;
-      expect(isTrusted).to.be.true();
-      expect(value).to.equal('a');
-      expect(w.webContents.debugger.isAttached()).to.be.false();
+      expect(isTrusted).toBe(true);
+      expect(value).toBe('a');
+      expect(w.webContents.debugger.isAttached()).toBe(false);
     });
   });
 
@@ -3806,16 +3800,16 @@ describe('webContents module', { retry: 0 }, () => {
       const started = once(ipcMain, 'dispatch-touch-start');
       await w.webContents.dispatchTouchEvent({
         type: 'touchStart',
-        touchPoints: [{ x: 100, y: 60 }]
+        touchPoints: [{ position: { x: 100, y: 60 } }]
       });
       await w.webContents.dispatchTouchEvent({
         type: 'touchEnd',
-        touchPoints: [{ x: 100, y: 60 }]
+        touchPoints: [{ position: { x: 100, y: 60 } }]
       });
       const [, isTrusted, touchCount] = await started;
-      expect(isTrusted).to.be.true();
-      expect(touchCount).to.equal(1);
-      expect(w.webContents.debugger.isAttached()).to.be.false();
+      expect(isTrusted).toBe(true);
+      expect(touchCount).toBe(1);
+      expect(w.webContents.debugger.isAttached()).toBe(false);
     });
   });
 
@@ -3826,7 +3820,7 @@ describe('webContents module', { retry: 0 }, () => {
       const w = new BrowserWindow({ show: false });
       await w.loadURL('about:blank');
       await w.webContents.cancelDragging();
-      expect(w.webContents.debugger.isAttached()).to.be.false();
+      expect(w.webContents.debugger.isAttached()).toBe(false);
     });
   });
 

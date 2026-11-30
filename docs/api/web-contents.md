@@ -2280,50 +2280,69 @@ Disable device emulation enabled by `webContents.enableDeviceEmulation`.
 
 Sends an input `event` to the page.
 
+#### `contents.getAgentSnapshot([options])`
+
+* `options` AgentSnapshotOptions (optional)
+
+Returns `Promise<AgentSnapshot>` - A bounded native DOM and accessibility snapshot,
+including per-frame coverage and document-checked element targets. This foundation
+API reads author open and closed shadow roots without evaluating page JavaScript.
+
+`maxNodes` defaults to `1000` (maximum `5000`), `maxFrames` to `100` (maximum
+`1000`), and `timeoutMs` to `5000` (maximum `30000`). `pierce` defaults to `true`;
+`selector` optionally limits each document's matching elements. Failed, loading,
+skipped or truncated frames are recorded explicitly: inspect `complete`,
+`truncated`, `truncationReasons` and `frames` before relying on full coverage.
+Password values are redacted. Layout visibility does not prove that another
+surface does not cover an element.
+
+#### `contents.findAgentElements(query[, options])`
+
+* `query` AgentFindQuery - Optional selector, role, name, text, label and state filters.
+* `options` AgentSnapshotOptions (optional) - The same scan limits as `getAgentSnapshot`.
+
+Returns `Promise<AgentSnapshot>` - A filtered snapshot that preserves the original
+frame coverage and truncation information. `role`, `disabled`, `checked` and
+`selected` match exactly; name, text and label filters match substrings.
+
+#### `contents.dispatchInputSequence(steps[, options])`
+
+* `steps` (InputSequenceMouseStep | InputSequenceKeyStep)[] - Between `1` and
+  `10000` mouse or keyboard steps with nondecreasing `atMs` offsets.
+* `options` InputSequenceOptions (optional)
+
+Returns `Promise<InputSequenceResult>` - Completion, cancellation or failure with
+partial dispatch counts, stop index, lateness and cleanup results. Native dispatch
+is separate from application-level confirmation that the intended page action succeeded.
+
+Mouse steps use `kind: 'mouse'` and viewport `position` or a document-checked target
+with optional element-relative `offset`. Keyboard steps use `kind: 'key'` and may
+select a target. The sequence owns event timestamps; caller-provided timestamps
+are rejected. Steps are copied before enqueue, and each WebContents processes
+one input operation at a time. Queued batches are bounded to `16` and `8 MiB`.
+
+`signal` cancels a queued or running batch. `queueTimeoutMs` defaults to `10000`,
+`timeoutMs` to at least `30000` or the scheduled duration plus `5000`,
+`focusTimeoutMs` to `1000`, and `maxLatenessMs` to `250`. Cancellation, navigation,
+renderer loss, destruction and timeouts stop later steps. Pressed input owned by
+the batch is released when its document is still valid; `cleanup` reports failed
+release attempts. Sequences do not activate the operating-system window or expose
+desktop virtual-cursor or persistent-input configuration APIs.
+
 #### `contents.dispatchMouseEvent(mouseEvent)`
 
-* `mouseEvent` Object - Compatible with CDP `Input.dispatchMouseEvent`
-  * `type` string - `mousePressed`, `mouseReleased`, `mouseMoved`, or `mouseWheel`
-  * `x` number - X in CSS pixels relative to the main frame viewport
-  * `y` number - Y in CSS pixels relative to the main frame viewport
-  * `modifiers` Integer (optional) - Alt=1, Ctrl=2, Meta=4, Shift=8 (default: 0)
-  * `button` string (optional) - `none`, `left`, `middle`, `right`, `back`, `forward` (default: `none`)
-  * `buttons` Integer (optional) - Bitfield of currently pressed buttons (default: 0)
-  * `clickCount` Integer (optional) - Default: 0
-  * `deltaX` number (optional) - Required for `mouseWheel`
-  * `deltaY` number (optional) - Required for `mouseWheel`
-  * `timestamp` number (optional) - Seconds since Unix epoch (default: now)
-  * `pointerType` string (optional) - `mouse` or `pen` (default: `mouse`)
-  * `force` number (optional) - Normalized pressure in `[0,1]` (default: 0)
-  * `tangentialPressure` number (optional) - Normalized tangential pressure in `[-1,1]` (default: 0)
-  * `tiltX` number (optional) - Pen tilt X in degrees `[-90,90]` (default: 0)
-  * `tiltY` number (optional) - Pen tilt Y in degrees `[-90,90]` (default: 0)
-  * `twist` Integer (optional) - Pen twist in degrees `[0,359]` (default: 0)
+* `mouseEvent` AutomationMouseEvent - Mouse event using `position: { x, y }` in viewport CSS pixels, or `target` with optional element-relative `offset: { x, y }`. Omitted target offsets use the element center. Top-level x/y are rejected.
 
-Returns `Promise<void>` - Resolves when the event has been forwarded to the
-target render widget (including OOPIF routing).
+Returns `Promise<AgentDispatchResult>` - Reports native dispatch or the failure stage; dispatch does not prove a page action succeeded.
 
-Dispatches a mouse event through Chromium's input pipeline, matching CDP
-`Input.dispatchMouseEvent` without requiring `webContents.debugger.attach()`.
+Uses Chromium input routing without debugger attachment or operating-system activation. Mouse types, button fields, modifiers, wheel deltas and pen properties retain their existing event meanings. `timestamp`, when supplied, is seconds since Unix epoch and does not schedule delivery.
 
-Unlike DOM `element.click()`, events are trusted (`isTrusted === true`) and
-go through hit-testing / widget routing like a real user click.
-
-```js
-// Equivalent to debugger.sendCommand('Input.dispatchMouseEvent', ...)
+```js @ts-type={win:Electron.BrowserWindow}
 await win.webContents.dispatchMouseEvent({
-  type: 'mousePressed',
-  x: 100,
-  y: 200,
-  button: 'left',
-  clickCount: 1
+  type: 'mousePressed', position: { x: 100, y: 200 }, button: 'left', clickCount: 1
 })
 await win.webContents.dispatchMouseEvent({
-  type: 'mouseReleased',
-  x: 100,
-  y: 200,
-  button: 'left',
-  clickCount: 1
+  type: 'mouseReleased', position: { x: 100, y: 200 }, button: 'left', clickCount: 1
 })
 ```
 
@@ -2332,15 +2351,16 @@ await win.webContents.dispatchMouseEvent({
 * `selector` string - CSS selector. An `iframe` or `frame` compound followed by a descendant, child, or `>>>` combinator continues inside that frame's document, including cross-origin OOPIFs. Example: `iframe[src*="challenges.cloudflare.com"] input[type="checkbox"]`
 * `options` [QuerySelectorDeepOptions](structures/query-selector-deep-options.md) (optional) - Same as `querySelectorDeep`
 
-Returns `Promise<(DomElementInfo | null)>` - [DomElementInfo](structures/dom-element-info.md)
+Returns `Promise<(AgentDomElementInfo | null)>` - [DomElementInfo](structures/dom-element-info.md)
 when found, otherwise `null`.
 
 Within one document this uses the same closed-shadow rules as `querySelectorDeep`.
 Selectors that do not name a frame still search the current document first, then
 descendant frames. Coordinates are CSS pixels in the main-frame viewport (the
-same space as `dispatchMouseEvent`). `querySelectorDeep` does not enter frames.
+same space as `dispatchMouseEvent.position`). The first match also includes a
+`target` suitable for document-checked input, including explicit frame paths. `querySelectorDeep` does not enter frames.
 
-```js
+```js @ts-type={win:Electron.BrowserWindow}
 const box = await win.webContents.querySelectorAcrossDocuments(
   'iframe[src*="challenges.cloudflare.com"] input[type="checkbox"]'
 )
@@ -2348,10 +2368,16 @@ if (box) {
   const x = box.x + box.width / 2
   const y = box.y + box.height / 2
   await win.webContents.dispatchMouseEvent({
-    type: 'mousePressed', x, y, button: 'left', clickCount: 1
+    type: 'mousePressed',
+    position: { x, y },
+    button: 'left',
+    clickCount: 1
   })
   await win.webContents.dispatchMouseEvent({
-    type: 'mouseReleased', x, y, button: 'left', clickCount: 1
+    type: 'mouseReleased',
+    position: { x, y },
+    button: 'left',
+    clickCount: 1
   })
 }
 ```
@@ -2367,13 +2393,12 @@ when found, otherwise `null`.
 Runs in Blink C++ (no page JS, no `debugger.attach()`), so closed shadow roots are visible
 to this API while remaining closed to the page.
 
-```js
+```js @ts-type={win:Electron.BrowserWindow}
 const el = await win.webContents.querySelectorDeep('my-button >>> #submit')
 if (el) {
   await win.webContents.dispatchMouseEvent({
     type: 'mousePressed',
-    x: el.x + el.width / 2,
-    y: el.y + el.height / 2,
+    position: { x: el.x + el.width / 2, y: el.y + el.height / 2 },
     button: 'left',
     clickCount: 1
   })
@@ -2388,19 +2413,27 @@ if (el) {
 Returns `Promise<(DomBoxModel | null)>` - [DomBoxModel](structures/dom-box-model.md)
 in CSS pixels (same space as `dispatchMouseEvent`), or `null` if the node is gone.
 
+#### `contents.clickElement(options)`
+
+* `options` ClickElementOptions - Exactly one of `selector` or `target`, plus optional `pierce`, `scrollIntoView`, `button`, `clickCount` and `modifiers`. Selector lookup supports closed author shadow roots. Resolved targets retain document and frame identity.
+
+Returns `Promise<AgentDispatchResult>` - Reports native press/release dispatch or failure; a partial click includes a delivery warning.
+
+The default button is `left`, count is `1`, and scrolling is enabled. Omitted modifiers follow this WebContents virtual key state, or `0` when none are held. `clickCount: 2` sends two full press/release pairs with increasing counts. Invalid options reject before input. The complete click shares the WebContents input queue.
+
+```js @ts-type={win:Electron.BrowserWindow}
+await win.webContents.clickElement({ selector: '#login', pierce: true })
+```
+
 #### `contents.clickSelector(selector[, options])`
 
-* `selector` string - Same as `querySelectorDeep`
+* `selector` string - A selector accepted by `clickElement`.
 * `options` [ClickSelectorOptions](structures/click-selector-options.md) (optional)
 
-Returns `Promise<void>` - Finds the element (piercing closed shadow when enabled) and
-dispatches a trusted press+release at its center via the same pipeline as
-`dispatchMouseEvent`.
-
-```js
-await win.webContents.clickSelector('#login', { pierce: true })
-await win.webContents.clickSelector('x-card >>> button.primary')
-```
+Returns `Promise<void>` - A compatibility entry point for the published 45.x
+foundation edition. It resolves after native press/release dispatch and rejects
+when target resolution or dispatch fails. Its omitted `modifiers` value remains
+`0`. Prefer `clickElement({ selector, ...options })` for detailed dispatch results.
 
 #### `contents.dispatchKeyEvent(keyEvent)`
 
@@ -2420,10 +2453,9 @@ await win.webContents.clickSelector('x-card >>> button.primary')
   * `location` Integer (optional) - 1=Left, 2=Right
   * `commands` string[] (optional) - Editing commands (e.g. `selectAll`)
 
-Returns `Promise<void>` - Resolves when the event has been forwarded to the
-focused render widget.
+Returns `Promise<AgentDispatchResult>` - Reports dispatch to the current virtual focused render widget or failure. An optional `target` selects a page element without activating the system window.
 
-```js
+```js @ts-type={win:Electron.BrowserWindow}
 await win.webContents.dispatchKeyEvent({
   type: 'keyDown',
   key: 'a',
@@ -2450,35 +2482,15 @@ await win.webContents.dispatchKeyEvent({
 
 #### `contents.dispatchTouchEvent(touchEvent)`
 
-* `touchEvent` Object - Compatible with CDP `Input.dispatchTouchEvent`
-  * `type` string - `touchStart`, `touchEnd`, `touchMove`, or `touchCancel`
-  * `touchPoints` Object[] - Active points (`touchStart`/`touchMove` non-empty; `touchCancel` empty)
-    * `x` number - X in CSS pixels relative to the main frame viewport
-    * `y` number - Y in CSS pixels relative to the main frame viewport
-    * `id` Integer (optional)
-    * `radiusX` number (optional)
-    * `radiusY` number (optional)
-    * `rotationAngle` number (optional)
-    * `force` number (optional) - Default: 1
-    * `tangentialPressure` number (optional)
-    * `tiltX` number (optional)
-    * `tiltY` number (optional)
-    * `twist` Integer (optional)
-  * `modifiers` Integer (optional) - Alt=1, Ctrl=2, Meta=4, Shift=8 (default: 0)
-  * `timestamp` number (optional) - Seconds since Unix epoch (default: now)
+* `touchEvent` AutomationTouchEvent - `type`, `touchPoints`, optional `modifiers`, `timestamp` and `target`. Each point uses `position: { x, y }` in viewport CSS pixels without a target, or `offset: { x, y }` relative to the target. Legacy x/y are rejected.
 
-Returns `Promise<void>` - Resolves when the event has been injected (including
-OOPIF routing). Must begin a sequence with `touchStart`.
+Returns `Promise<AgentDispatchResult>` - Reports native dispatch or failure, including cross-process frame routing.
 
-```js
-await win.webContents.dispatchTouchEvent({
-  type: 'touchStart',
-  touchPoints: [{ x: 100, y: 200 }]
-})
-await win.webContents.dispatchTouchEvent({
-  type: 'touchEnd',
-  touchPoints: [{ x: 100, y: 200 }]
-})
+Types are `touchStart`, `touchMove`, `touchEnd` and `touchCancel`. Start and move require nonempty point arrays; cancel uses an empty array. A touch sequence must retain the same target. Radius, pressure, tilt, twist, rotation and identifier point properties retain their existing meaning. `timestamp` uses Unix seconds.
+
+```js @ts-type={win:Electron.BrowserWindow}
+await win.webContents.dispatchTouchEvent({ type: 'touchStart', touchPoints: [{ position: { x: 100, y: 200 } }] })
+await win.webContents.dispatchTouchEvent({ type: 'touchEnd', touchPoints: [] })
 ```
 
 #### `contents.cancelDragging()`

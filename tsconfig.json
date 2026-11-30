@@ -2,24 +2,18 @@
   "compilerOptions": {
     "module": "commonjs",
     "target": "es2020",
-    "lib": [
-      "es2022",
-      "dom",
-      "dom.iterable"
-    ],
+    "lib": ["es2022", "dom", "dom.iterable"],
     "sourceMap": true,
     "experimentalDecorators": true,
     "strict": true,
     "allowJs": true,
     "noUnusedLocals": true,
     "outDir": "ts-gen",
-    "typeRoots" : ["./node_modules/@types", "./spec/node_modules/@types"],
+    "typeRoots": ["./node_modules/@types", "./spec/node_modules/@types"],
     "paths": {
       "@electron/internal/*": ["./lib/*"],
       "@node/*": ["../third_party/electron_node/*"]
     }
   },
-  "exclude": [
-    "electron.d.ts"
-  ],
+  "exclude": ["electron.d.ts", "typings/agent-automation.d.ts"]
 }

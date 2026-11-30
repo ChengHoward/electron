@@ -14,6 +14,7 @@
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_forward.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
@@ -45,10 +46,10 @@
 #include "shell/common/api/api.mojom-forward.h"
 #include "shell/common/gin_helper/constructible.h"
 #include "shell/common/gin_helper/self_keep_alive.h"
-#include "third_party/skia/include/core/SkRegion.h"
-#include "ui/gfx/geometry/point.h"
 #include "third_party/blink/public/common/input/pointer_id.h"
 #include "third_party/blink/public/common/input/web_touch_point.h"
+#include "third_party/skia/include/core/SkRegion.h"
+#include "ui/gfx/geometry/point.h"
 #include "v8/include/cppgc/persistent.h"
 
 #if defined(TOOLKIT_VIEWS) && !BUILDFLAG(IS_MAC)
@@ -124,6 +125,7 @@ namespace api {
 class BaseWindow;
 class Debugger;
 class FrameSubscriber;
+class InputSequence;
 class Session;
 
 // Wrapper around the content::WebContents.
@@ -350,6 +352,17 @@ class WebContents final : public gin::Wrappable<WebContents>,
 
   // CDP Input.dispatchMouseEvent equivalent without attaching the debugger.
   v8::Local<v8::Promise> DispatchMouseEvent(gin::Arguments* args);
+  v8::Local<v8::Promise> DispatchMouseEventParams(
+      v8::Isolate* isolate,
+      gin_helper::Dictionary params);
+  v8::Local<v8::Promise> DispatchKeyEventParams(v8::Isolate* isolate,
+                                                gin_helper::Dictionary params);
+  v8::Local<v8::Promise> RunInputSequence(gin::Arguments* args);
+  void CancelInputSequence(int id);
+  v8::Local<v8::Promise> GetAgentFrameData(gin::Arguments* args);
+  v8::Local<v8::Promise> PrepareAgentTarget(gin::Arguments* args);
+  v8::Local<v8::Promise> FlushAgentInput(int process, int routing);
+  void SetAgentInputActive(bool active);
 
   // Blink C++ querySelector that can pierce closed author shadow roots.
   // Returns null when not found.
@@ -968,6 +981,13 @@ class WebContents final : public gin::Wrappable<WebContents>,
 
   // Whether background throttling is disabled.
   bool background_throttling_ = true;
+
+  friend class InputSequence;
+  std::unique_ptr<InputSequence> input_sequence_;
+  int input_sequence_id_ = 0;
+  uint64_t automation_input_generation_ = 0;
+  bool automation_agent_input_active_ = false;
+  base::ScopedClosureRunner agent_input_capture_;
 
   bool ignore_menu_shortcuts_ = false;
 

@@ -21,13 +21,14 @@
 #include "base/containers/fixed_flat_map.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
-#include "base/containers/span.h"
 #include "base/containers/id_map.h"
 #include "base/containers/map_util.h"
+#include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
@@ -35,11 +36,12 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/time/time.h"
 #include "base/task/current_thread.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/timer/timer.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
@@ -52,17 +54,18 @@
 #include "components/input/input_constants.h"
 #include "components/input/input_router.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/input/render_widget_host_input_event_router.h"
+#include "components/input/touch_emulator.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/security_state/content/content_utils.h"
 #include "components/security_state/core/security_state.h"
 #include "content/browser/renderer_host/frame_tree_node.h"  // nogncheck
+#include "content/browser/renderer_host/input/touch_emulator_impl.h"  // nogncheck
 #include "content/browser/renderer_host/navigation_controller_impl.h"  // nogncheck
 #include "content/browser/renderer_host/render_frame_host_impl.h"  // nogncheck
 #include "content/browser/renderer_host/render_frame_host_manager.h"  // nogncheck
 #include "content/browser/renderer_host/render_frame_proxy_host.h"  // nogncheck
-#include "components/input/touch_emulator.h"
-#include "content/browser/renderer_host/input/touch_emulator_impl.h"  // nogncheck
 #include "content/browser/renderer_host/render_widget_host_impl.h"  // nogncheck
 #include "content/browser/renderer_host/render_widget_host_view_base.h"  // nogncheck
 #include "content/browser/web_contents/web_contents_impl.h"  // nogncheck
@@ -86,11 +89,13 @@
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/service_worker_context.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/visibility.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/child_process_id.h"
 #include "content/public/common/page_visibility_state.h"
@@ -106,8 +111,6 @@
 #include "gin/object_template_builder.h"
 #include "gin/persistent.h"
 #include "media/base/mime_util.h"
-#include "net/http/http_status_code.h"
-#include "net/http/http_util.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
@@ -116,6 +119,8 @@
 #include "mojo/public/cpp/platform/platform_handle.h"
 #include "mojo/public/cpp/system/platform_handle.h"
 #include "net/base/net_errors.h"
+#include "net/http/http_status_code.h"
+#include "net/http/http_util.h"
 #include "printing/buildflags/buildflags.h"
 #include "services/network/public/cpp/web_sandbox_flags.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
@@ -127,6 +132,7 @@
 #include "shell/browser/api/electron_api_session.h"
 #include "shell/browser/api/electron_api_web_frame_main.h"
 #include "shell/browser/api/frame_subscriber.h"
+#include "shell/browser/api/input_sequence.h"
 #include "shell/browser/api/load_url_promises.h"
 #include "shell/browser/api/message_port.h"
 #include "shell/browser/api/save_page_handler.h"
@@ -135,7 +141,6 @@
 #include "shell/browser/electron_autofill_driver_factory.h"
 #include "shell/browser/electron_browser_client.h"
 #include "shell/browser/electron_browser_context.h"
-#include "shell/browser/net/navigation_response_override_registry.h"
 #include "shell/browser/electron_browser_main_parts.h"
 #include "shell/browser/electron_navigation_throttle.h"
 #include "shell/browser/electron_permission_manager.h"
@@ -143,6 +148,7 @@
 #include "shell/browser/file_system_access/file_system_access_web_contents_helper.h"
 #include "shell/browser/microtasks_runner.h"
 #include "shell/browser/native_window.h"
+#include "shell/browser/net/navigation_response_override_registry.h"
 #include "shell/browser/osr/osr_render_widget_host_view.h"
 #include "shell/browser/osr/osr_web_contents_view.h"
 #include "shell/browser/renderer_startup_data.h"
@@ -215,19 +221,19 @@
 #include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/events/base_event_utils.h"
-#include "ui/gfx/image/image_skia.h"
-#include "ui/views/widget/widget.h"
-#include "url/gurl.h"
-#include "url/url_constants.h"
-#include "v8/include/cppgc/allocation.h"
-#include "v8/include/v8-cppgc.h"
 #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
 #include "ui/events/keycodes/dom/keycode_converter.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/range/range.h"
 #include "ui/latency/latency_info.h"
+#include "ui/views/widget/widget.h"
+#include "url/gurl.h"
+#include "url/url_constants.h"
+#include "v8/include/cppgc/allocation.h"
+#include "v8/include/v8-cppgc.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "ui/base/cocoa/defaults_utils.h"
@@ -1470,6 +1476,7 @@ class WebContents::NativeLifecycle final
                                     active_match, final_update);
   }
   void WebContentsDestroyed() override {
+    NavigationResponseOverrideRegistry::Get()->Unregister(web_contents());
     DisposeWebFrames();
     DetachCallbacks();
     if (inspectable_web_contents_ && externally_owned_)
@@ -1635,6 +1642,11 @@ class WebContents::NativeLifecycle final
     if (disposed_)
       return;
     disposed_ = true;
+    NavigationResponseOverrideRegistry::Get()->Unregister(web_contents());
+    if (deferred_input_sequence_)
+      deferred_input_sequence_->Cancel("WEBCONTENTS_DESTROYED");
+    deferred_input_sequence_.reset();
+    deferred_agent_input_capture_.RunAndReset();
     weak_factory_.InvalidateWeakPtrs();
     MicrotasksRunner::RemoveObserver(this);
     DetachCallbacks();
@@ -1663,6 +1675,8 @@ class WebContents::NativeLifecycle final
     contents_.Clear();
   }
 
+  std::unique_ptr<InputSequence> deferred_input_sequence_;
+  base::ScopedClosureRunner deferred_agent_input_capture_;
   cppgc::WeakPersistent<WebContents> contents_;
   LoadURLPromises load_url_promises_;
   std::unique_ptr<InspectableWebContents> inspectable_web_contents_;
@@ -2091,6 +2105,9 @@ void WebContents::InitWithWebContents(
 }
 
 WebContents::~WebContents() {
+  native_lifecycle_->deferred_input_sequence_ = std::move(input_sequence_);
+  native_lifecycle_->deferred_agent_input_capture_ =
+      std::move(agent_input_capture_);
   GetAllWebContents().Remove(id_);
   // Do not traverse the GC graph or destroy native contents during sweeping.
   // The helper's weak back link is already cleared, and it stays registered for
@@ -2141,6 +2158,12 @@ void WebContents::Dispose() {
   if (disposing_)
     return;
   disposing_ = true;
+  ++automation_input_generation_;
+  if (input_sequence_)
+    input_sequence_->Cancel("WEBCONTENTS_DESTROYED");
+  input_sequence_.reset();
+  automation_agent_input_active_ = false;
+  agent_input_capture_.RunAndReset();
   weak_factory_.Invalidate();
   DetachNativeCallbacks();
   // Stop observing the inspectable contents' views before destroying them.
@@ -3515,6 +3538,9 @@ SkRegion* WebContents::draggable_region() {
 void WebContents::DidStartNavigation(
     content::NavigationHandle* navigation_handle) {
   base::AutoReset<bool> resetter(&is_safe_to_delete_, false);
+  if (navigation_handle->IsInPrimaryMainFrame() &&
+      !navigation_handle->IsSameDocument())
+    ++automation_input_generation_;
   native_lifecycle_->load_url_promises_.DidStartNavigation(
       navigation_handle->GetURL().possibly_invalid_spec(),
       navigation_handle->IsSameDocument(), navigation_handle->IsInMainFrame());
@@ -3937,6 +3963,12 @@ void WebContents::WebContentsDestroyed() {
   if (destroyed_)
     return;
   destroyed_ = true;
+  ++automation_input_generation_;
+  if (input_sequence_)
+    input_sequence_->Cancel("WEBCONTENTS_DESTROYED");
+  input_sequence_.reset();
+  automation_agent_input_active_ = false;
+  agent_input_capture_.RunAndReset();
   weak_factory_.Invalidate();
   DetachNativeCallbacks();
   keep_alive_.Clear();
@@ -4272,7 +4304,7 @@ void WebContents::LoadURLWithResponse(const GURL& url,
       ui::PAGE_TRANSITION_TYPED | ui::PAGE_TRANSITION_FROM_ADDRESS_BAR);
   params.override_user_agent = content::NavigationController::UA_OVERRIDE_TRUE;
 
-  auto weak_this = GetWeakPtr();
+  auto weak_this = WeakRef();
 
   if (web_contents()->NeedToFireBeforeUnloadOrUnloadEvents())
     pending_unload_url_ = url;
@@ -4280,7 +4312,7 @@ void WebContents::LoadURLWithResponse(const GURL& url,
   web_contents()->GetController().DiscardNonCommittedEntries();
   web_contents()->GetController().LoadURLWithParams(params);
 
-  if (!weak_this || !web_contents())
+  if (!weak_this->Get() || !web_contents())
     return;
 
   NotifyUserActivation();
@@ -5547,6 +5579,11 @@ bool WebContents::IsFocused() const {
 
 void WebContents::SendInputEvent(v8::Isolate* isolate,
                                  v8::Local<v8::Value> input_event) {
+  if (input_sequence_id_) {
+    isolate->ThrowException(
+        v8::Exception::Error(gin::StringToV8(isolate, "INPUT_SEQUENCE_BUSY")));
+    return;
+  }
   content::RenderWidgetHostView* view =
       web_contents()->GetRenderWidgetHostView();
   if (!view)
@@ -5686,6 +5723,25 @@ int GetDispatchMouseEventModifiers(int modifiers, int buttons) {
   if (buttons & 16)
     result |= blink::WebInputEvent::kForwardButtonDown;
   return result;
+}
+
+blink::WebPointerProperties::Button GetDispatchMouseMoveButton(int modifiers) {
+  using Button = blink::WebPointerProperties::Button;
+  Button button = Button::kNoButton;
+  // Match ui::MakeWebMouseEventFromUiEvent, including chorded-button order.
+  // Blink treats kNoButton on a move as an inactive drag even when the
+  // modifiers still contain pressed buttons.
+  if (modifiers & blink::WebInputEvent::kBackButtonDown)
+    button = Button::kBack;
+  if (modifiers & blink::WebInputEvent::kForwardButtonDown)
+    button = Button::kForward;
+  if (modifiers & blink::WebInputEvent::kLeftButtonDown)
+    button = Button::kLeft;
+  if (modifiers & blink::WebInputEvent::kMiddleButtonDown)
+    button = Button::kMiddle;
+  if (modifiers & blink::WebInputEvent::kRightButtonDown)
+    button = Button::kRight;
+  return button;
 }
 
 float GetDispatchMouseEventScaleFactor(content::WebContents* web_contents) {
@@ -5846,15 +5902,226 @@ content::RenderWidgetHostImpl* GetFocusedDispatchWidgetHost(
 
 }  // namespace
 
+namespace {
+void ActivateAgentInputRouter(content::RenderWidgetHostImpl* host) {
+  host->ForceFirstFrameAfterNavigationTimeout();
+  // Match Electron 46's sendInputEvent: explicitly injected input must not be
+  // dropped while the first post-navigation frame is still being held.
+  if (auto* router = host->input_router(); router && !router->IsActive())
+    router->MakeActive();
+}
+
+class AgentInputDispatchObserver
+    : public content::RenderWidgetHost::InputEventObserver {
+ public:
+  void OnInputEvent(const content::RenderWidgetHost&,
+                    const blink::WebInputEvent&,
+                    InputEventSource) override;
+  bool queued = false;
+};
+
+void AgentInputDispatchObserver::OnInputEvent(const content::RenderWidgetHost&,
+                                              const blink::WebInputEvent&,
+                                              InputEventSource) {
+  queued = true;
+}
+
+// Wait for button acknowledgements so capture changes are applied before the
+// next event chooses its target. Sequence moves complete when queued,
+// preserving their dispatch rate without waiting for a frame to be presented on
+// screen.
+class AgentMouseDispatch final
+    : public base::RefCounted<AgentMouseDispatch>,
+      public content::RenderWidgetHost::InputEventObserver,
+      public content::RenderWidgetHostObserver,
+      public content::WebContentsObserver {
+ public:
+  AgentMouseDispatch(content::WebContents* contents,
+                     content::RenderWidgetHostImpl* host,
+                     const blink::WebMouseEvent& event,
+                     bool require_dispatch,
+                     bool wait_for_ack,
+                     base::RepeatingCallback<std::string()> validate,
+                     base::OnceCallback<void(std::string)> complete)
+      : content::WebContentsObserver(contents),
+        host_(host->GetWeakPtr()),
+        event_(event),
+        require_dispatch_(require_dispatch),
+        wait_for_ack_(wait_for_ack),
+        validate_(std::move(validate)),
+        complete_(std::move(complete)) {}
+
+  void Start(base::OnceCallback<bool()> dispatch) {
+    keep_alive_ = this;
+    host_->AddInputEventObserver(this);
+    host_->AddObserver(this);
+    deadline_ = base::TimeTicks::Now() + base::Seconds(5);
+    watchdog_.Start(FROM_HERE, base::Milliseconds(25), this,
+                    &AgentMouseDispatch::Poll);
+    ActivateAgentInputRouter(host_.get());
+    host_->Focus();
+    if (!std::move(dispatch).Run()) {
+      Finish("Failed to route mouse event");
+    } else if (!finished_ && !queued_) {
+      Finish(require_dispatch_ ? "INPUT_NOT_QUEUED" : "");
+    } else if (!finished_ && !wait_for_ack_) {
+      Finish(validate_.Run());
+    }
+  }
+
+ private:
+  friend class base::RefCounted<AgentMouseDispatch>;
+  ~AgentMouseDispatch() override = default;
+
+  bool Matches(const blink::WebInputEvent& event) const {
+    if (event.GetType() != event_.GetType() ||
+        event.TimeStamp() != event_.TimeStamp() ||
+        event.QueuedTimeStamp() != event_.QueuedTimeStamp() ||
+        (event.GetModifiers() & blink::WebInputEvent::kRelativeMotionEvent) !=
+            (event_.GetModifiers() &
+             blink::WebInputEvent::kRelativeMotionEvent)) {
+      return false;
+    }
+    const auto& mouse = static_cast<const blink::WebMouseEvent&>(event);
+    return mouse.id == event_.id && mouse.button == event_.button;
+  }
+
+  void OnInputEvent(const content::RenderWidgetHost&,
+                    const blink::WebInputEvent& event,
+                    InputEventSource) override {
+    if (Matches(event))
+      queued_ = true;
+  }
+
+  void OnInputEventAck(const content::RenderWidgetHost&,
+                       blink::mojom::InputEventResultSource,
+                       blink::mojom::InputEventResultState,
+                       const blink::WebInputEvent& event) override {
+    if (Matches(event))
+      Finish(validate_.Run());
+  }
+
+  void RenderWidgetHostDestroyed(content::RenderWidgetHost* host) override {
+    host->RemoveInputEventObserver(this);
+    host->RemoveObserver(this);
+    host_.reset();
+    Finish("FRAME_UNAVAILABLE");
+  }
+
+  void WebContentsDestroyed() override { Finish("WebContents was destroyed"); }
+
+  void Poll() {
+    auto error = validate_.Run();
+    if (error.empty() && base::TimeTicks::Now() >= deadline_)
+      error = "INPUT_ACK_TIMEOUT";
+    if (!error.empty())
+      Finish(std::move(error));
+  }
+
+  void Finish(std::string error) {
+    if (finished_)
+      return;
+    scoped_refptr<AgentMouseDispatch> protect(this);
+    finished_ = true;
+    watchdog_.Stop();
+    if (host_) {
+      host_->RemoveInputEventObserver(this);
+      host_->RemoveObserver(this);
+    }
+    Observe(nullptr);
+    auto complete = std::move(complete_);
+    keep_alive_.reset();
+    std::move(complete).Run(std::move(error));
+  }
+
+  base::WeakPtr<content::RenderWidgetHostImpl> host_;
+  const blink::WebMouseEvent event_;
+  const bool require_dispatch_;
+  const bool wait_for_ack_;
+  bool queued_ = false;
+  bool finished_ = false;
+  base::TimeTicks deadline_;
+  base::RepeatingTimer watchdog_;
+  base::RepeatingCallback<std::string()> validate_;
+  base::OnceCallback<void(std::string)> complete_;
+  scoped_refptr<AgentMouseDispatch> keep_alive_;
+};
+
+content::RenderFrameHost* AgentInputFrame(
+    content::WebContents* contents,
+    const gin_helper::Dictionary& params) {
+  int process = 0, routing = 0;
+  if (!params.Get("_agentProcessId", &process) ||
+      !params.Get("_agentRoutingId", &routing))
+    return nullptr;
+  auto* frame = content::RenderFrameHost::FromID(process, routing);
+  std::string token;
+  if (!frame || !frame->IsRenderFrameLive() ||
+      content::WebContents::FromRenderFrameHost(frame) != contents ||
+      !params.Get("_agentDocumentToken", &token) ||
+      content::RenderFrameHostImpl::From(frame)
+              ->GetDocumentToken()
+              .ToString() != token)
+    return nullptr;
+  return frame;
+}
+
+void RouteAgentInput(
+    content::WebContents* contents,
+    const gin_helper::Dictionary& params,
+    content::RenderWidgetHostViewBase* root,
+    const gfx::PointF& point,
+    base::OnceCallback<void(base::WeakPtr<content::RenderWidgetHostViewBase>,
+                            std::optional<gfx::PointF>)> callback) {
+  int process = 0;
+  if (!params.Get("_agentProcessId", &process)) {
+    static_cast<content::WebContentsImpl*>(contents)
+        ->GetRenderWidgetHostAtPointAsynchronously(root, point,
+                                                   std::move(callback));
+    return;
+  }
+  auto* frame = AgentInputFrame(contents, params);
+  auto* view =
+      frame ? static_cast<content::RenderWidgetHostViewBase*>(frame->GetView())
+            : nullptr;
+  double x = 0, y = 0;
+  if (!view || !params.Get("_agentLocalX", &x) ||
+      !params.Get("_agentLocalY", &y)) {
+    std::move(callback).Run({}, std::nullopt);
+    return;
+  }
+  ActivateAgentInputRouter(
+      content::RenderWidgetHostImpl::From(frame->GetRenderWidgetHost()));
+  std::move(callback).Run(view->GetWeakPtr(), gfx::PointF(x, y));
+}
+}  // namespace
+
 v8::Local<v8::Promise> WebContents::DispatchMouseEvent(gin::Arguments* args) {
   v8::Isolate* isolate = args->isolate();
-  gin_helper::Promise<void> promise(isolate);
-  v8::Local<v8::Promise> handle = promise.GetHandle();
-
   gin_helper::Dictionary params;
   if (!args->GetNext(&params)) {
+    gin_helper::Promise<void> promise(isolate);
     promise.RejectWithErrorMessage(
         "Expected an object matching CDP Input.dispatchMouseEvent params");
+    return promise.GetHandle();
+  }
+  return DispatchMouseEventParams(isolate, params);
+}
+
+v8::Local<v8::Promise> WebContents::DispatchMouseEventParams(
+    v8::Isolate* isolate,
+    gin_helper::Dictionary params) {
+  gin_helper::Promise<void> promise(isolate);
+  auto handle = promise.GetHandle();
+  if (disposing_ || destroyed_ || !web_contents()) {
+    promise.RejectWithErrorMessage("WebContents was destroyed");
+    return handle;
+  }
+
+  int agent_process = 0;
+  if (params.Get("_agentProcessId", &agent_process) &&
+      !AgentInputFrame(web_contents(), params)) {
+    promise.RejectWithErrorMessage("STALE_DOCUMENT_OR_FRAME");
     return handle;
   }
 
@@ -5892,8 +6159,14 @@ v8::Local<v8::Promise> WebContents::DispatchMouseEvent(gin::Arguments* args) {
   params.Get("buttons", &buttons);
   params.Get("clickCount", &click_count);
 
-  int event_modifiers =
-      GetDispatchMouseEventModifiers(modifiers, buttons) | button_modifiers;
+  int event_modifiers = GetDispatchMouseEventModifiers(modifiers, buttons);
+  if (event_type == blink::WebInputEvent::Type::kMouseDown) {
+    event_modifiers |= button_modifiers;
+  } else if (event_type == blink::WebInputEvent::Type::kMouseUp) {
+    event_modifiers &= ~button_modifiers;
+  } else if (event_type == blink::WebInputEvent::Type::kMouseMove) {
+    event_button = GetDispatchMouseMoveButton(event_modifiers);
+  }
 
   // Optional CDP fields: timestamp / pointerType / pen properties.
   std::optional<double> timestamp;
@@ -5943,8 +6216,7 @@ v8::Local<v8::Promise> WebContents::DispatchMouseEvent(gin::Arguments* args) {
       wheel_event->wheel_ticks_y = wheel_event->delta_y > 0.0f ? 1.0f : -1.0f;
     wheel_event->phase = blink::WebMouseWheelEvent::kPhaseBegan;
     wheel_event->delta_units = ui::ScrollGranularity::kScrollByPrecisePixel;
-    wheel_event->dispatch_type =
-        blink::WebInputEvent::DispatchType::kBlocking;
+    wheel_event->dispatch_type = blink::WebInputEvent::DispatchType::kBlocking;
     mouse_event = std::move(wheel_event);
   } else {
     std::string validation_error = ValidateDispatchMousePointerProperties(
@@ -5993,8 +6265,7 @@ v8::Local<v8::Promise> WebContents::DispatchMouseEvent(gin::Arguments* args) {
       end.delta_x = 0;
       end.delta_y = 0;
       end.phase = blink::WebMouseWheelEvent::kPhaseEnded;
-      end.dispatch_type =
-          blink::WebInputEvent::DispatchType::kEventNonBlocking;
+      end.dispatch_type = blink::WebInputEvent::DispatchType::kEventNonBlocking;
       GetOffScreenRenderWidgetHostView()->SendMouseWheelEvent(end);
     } else {
       GetOffScreenRenderWidgetHostView()->SendMouseEvent(*mouse_event);
@@ -6004,71 +6275,247 @@ v8::Local<v8::Promise> WebContents::DispatchMouseEvent(gin::Arguments* args) {
   }
 
   auto* root_view = static_cast<content::RenderWidgetHostViewBase*>(view);
-  auto* wc_impl = static_cast<content::WebContentsImpl*>(web_contents());
-  auto shared_event =
-      std::make_shared<std::unique_ptr<blink::WebMouseEvent>>(
-          std::move(mouse_event));
+  if (event_type != blink::WebInputEvent::Type::kMouseWheel) {
+    // This browser-only field is retained by the mouse ACK callback and is not
+    // serialized to the renderer. Distinguish dispatches even when callers
+    // reuse an identical public timestamp and pointer state.
+    static base::TimeTicks last_dispatch_token;
+    last_dispatch_token = std::max(base::TimeTicks::Now(),
+                                   last_dispatch_token + base::Microseconds(1));
+    mouse_event->SetQueuedTimeStamp(last_dispatch_token);
+  }
+  auto shared_event = std::make_shared<std::unique_ptr<blink::WebMouseEvent>>(
+      std::move(mouse_event));
   auto shared_promise =
       std::make_shared<gin_helper::Promise<void>>(std::move(promise));
 
-  wc_impl->GetRenderWidgetHostAtPointAsynchronously(
-      root_view, point_in_root,
-      base::BindOnce(
-          [](base::WeakPtr<WebContents> self,
-             std::shared_ptr<std::unique_ptr<blink::WebMouseEvent>> event,
-             std::shared_ptr<gin_helper::Promise<void>> promise,
-             base::WeakPtr<content::RenderWidgetHostViewBase> target,
-             std::optional<gfx::PointF> point) {
-            if (!self || !self->web_contents()) {
-              promise->RejectWithErrorMessage("WebContents was destroyed");
-              return;
-            }
-            if (!target || !point.has_value()) {
-              promise->RejectWithErrorMessage(
-                  "Failed to resolve target widget for mouse event");
-              return;
-            }
+  auto dispatch_callback = base::BindOnce(
+      [](WebContents* self, uint64_t generation,
+         content::WeakDocumentPtr document, bool require_dispatch,
+         int sequence_id,
+         std::shared_ptr<std::unique_ptr<blink::WebMouseEvent>> event,
+         std::shared_ptr<gin_helper::Promise<void>> promise,
+         base::WeakPtr<content::RenderWidgetHostViewBase> target,
+         std::optional<gfx::PointF> point) {
+        if (!self || !self->web_contents()) {
+          promise->RejectWithErrorMessage("WebContents was destroyed");
+          return;
+        }
+        if (self->automation_input_generation_ != generation ||
+            !document.AsRenderFrameHostIfValid()) {
+          promise->RejectWithErrorMessage("AUTOMATION_INPUT_CANCELLED");
+          return;
+        }
+        if (sequence_id && self->input_sequence_id_ != sequence_id) {
+          promise->RejectWithErrorMessage("SEQUENCE_CANCELLED");
+          return;
+        }
+        if (sequence_id > 0 && self->input_sequence_) {
+          const auto error = self->input_sequence_->DispatchDeadlineError();
+          if (!error.empty()) {
+            promise->RejectWithErrorMessage(error);
+            return;
+          }
+        }
+        if (!target || !point.has_value()) {
+          promise->RejectWithErrorMessage(
+              "Failed to resolve target widget for mouse event");
+          return;
+        }
 
-            (*event)->SetPositionInWidget(*point);
-            gfx::Rect bounds = target->GetViewBounds();
-            (*event)->SetPositionInScreen(*point + bounds.OffsetFromOrigin());
+        blink::WebMouseEvent event_in_root = **event;
+        (*event)->SetPositionInWidget(*point);
+        gfx::Rect bounds = target->GetViewBounds();
+        (*event)->SetPositionInScreen(*point + bounds.OffsetFromOrigin());
+        event_in_root.SetPositionInScreen((*event)->PositionInScreen());
 
-            auto* widget_host = content::RenderWidgetHostImpl::From(
-                target->GetRenderWidgetHost());
-            if (!widget_host) {
-              promise->RejectWithErrorMessage("No RenderWidgetHost for target");
-              return;
-            }
+        auto* widget_host =
+            content::RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
+        if (!widget_host) {
+          promise->RejectWithErrorMessage("No RenderWidgetHost for target");
+          return;
+        }
 
-            widget_host->Focus();
-            if ((*event)->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
-              auto* wheel =
-                  static_cast<blink::WebMouseWheelEvent*>(event->get());
-              widget_host->ForwardWheelEvent(*wheel);
-              blink::WebMouseWheelEvent end = *wheel;
-              end.has_synthetic_phase = true;
-              end.delta_x = 0;
-              end.delta_y = 0;
-              end.phase = blink::WebMouseWheelEvent::kPhaseEnded;
-              end.dispatch_type =
-                  blink::WebInputEvent::DispatchType::kEventNonBlocking;
-              widget_host->ForwardWheelEvent(end);
-            } else {
-              widget_host->ForwardMouseEvent(**event);
-            }
-            promise->Resolve();
-          },
-          GetWeakPtr(), shared_event, shared_promise));
+        if (widget_host->IsIgnoringInputEvents()) {
+          promise->RejectWithErrorMessage("INPUT_IGNORED");
+          return;
+        }
+
+        if ((*event)->GetType() != blink::WebInputEvent::Type::kMouseWheel) {
+          auto* current_root = static_cast<content::RenderWidgetHostViewBase*>(
+              self->web_contents()->GetRenderWidgetHostView());
+          auto* router = widget_host->GetInputEventRouter();
+          if (!current_root || !router) {
+            promise->RejectWithErrorMessage("No mouse input router available");
+            return;
+          }
+          auto validate = base::BindRepeating(
+              [](WebContents* self, uint64_t generation,
+                 content::WeakDocumentPtr document, int sequence_id) {
+                if (!self || !self->web_contents())
+                  return std::string("WebContents was destroyed");
+                if (self->automation_input_generation_ != generation ||
+                    !document.AsRenderFrameHostIfValid()) {
+                  return std::string("AUTOMATION_INPUT_CANCELLED");
+                }
+                if (sequence_id && self->input_sequence_id_ != sequence_id) {
+                  return std::string("SEQUENCE_CANCELLED");
+                }
+                return std::string();
+              },
+              self->WeakRef(), generation, document, sequence_id);
+          auto observer = base::MakeRefCounted<AgentMouseDispatch>(
+              self->web_contents(), widget_host, **event, require_dispatch,
+              (*event)->GetType() != blink::WebInputEvent::Type::kMouseMove ||
+                  (require_dispatch && sequence_id == 0),
+              std::move(validate),
+              base::BindOnce(
+                  [](std::shared_ptr<gin_helper::Promise<void>> promise,
+                     std::string error) {
+                    if (error.empty())
+                      promise->Resolve();
+                    else
+                      promise->RejectWithErrorMessage(error);
+                  },
+                  promise));
+          observer->Start(base::BindOnce(
+              [](WebContents* self,
+                 scoped_refptr<input::RenderWidgetHostInputEventRouter> router,
+                 base::WeakPtr<content::RenderWidgetHostViewBase> root,
+                 base::WeakPtr<content::RenderWidgetHostViewBase> target,
+                 blink::WebMouseEvent root_event,
+                 std::shared_ptr<std::unique_ptr<blink::WebMouseEvent>>
+                     local_event,
+                 std::optional<gfx::PointF> point, int sequence_id) {
+                if (!self || !root || !target)
+                  return false;
+                auto weak_self = self->WeakRef();
+                const bool routed = router->DispatchMouseEventToTarget(
+                    root.get(), target.get(), &root_event, ui::LatencyInfo(),
+                    point);
+                self = weak_self->Get();
+                if (routed && self && sequence_id > 0 &&
+                    self->input_sequence_ && target) {
+                  self->input_sequence_->MouseRouted(
+                      content::RenderWidgetHostImpl::From(
+                          target->GetRenderWidgetHost()));
+                }
+                return routed;
+              },
+              self->WeakRef(), base::WrapRefCounted(router),
+              current_root->GetWeakPtr(), target, event_in_root, event, point,
+              sequence_id));
+          return;
+        }
+        AgentInputDispatchObserver observer;
+        widget_host->AddInputEventObserver(&observer);
+        auto host_alive = widget_host->GetWeakPtr();
+        auto weak_self = self->WeakRef();
+        ActivateAgentInputRouter(widget_host);
+        widget_host->Focus();
+        if ((*event)->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
+          auto* wheel = static_cast<blink::WebMouseWheelEvent*>(event->get());
+          widget_host->ForwardWheelEvent(*wheel);
+          blink::WebMouseWheelEvent end = *wheel;
+          end.has_synthetic_phase = true;
+          end.delta_x = 0;
+          end.delta_y = 0;
+          end.phase = blink::WebMouseWheelEvent::kPhaseEnded;
+          end.dispatch_type =
+              blink::WebInputEvent::DispatchType::kEventNonBlocking;
+          widget_host->ForwardWheelEvent(end);
+        } else {
+          widget_host->ForwardMouseEvent(**event);
+        }
+        if (host_alive)
+          host_alive->RemoveInputEventObserver(&observer);
+        self = weak_self->Get();
+        if (!self || !self->web_contents()) {
+          promise->RejectWithErrorMessage("WebContents was destroyed");
+          return;
+        }
+        if (require_dispatch && !observer.queued) {
+          promise->RejectWithErrorMessage("INPUT_NOT_QUEUED");
+          return;
+        }
+        if (sequence_id > 0 && self->input_sequence_)
+          self->input_sequence_->MouseRouted(widget_host);
+        promise->Resolve();
+      },
+      WeakRef(), automation_input_generation_,
+      (AgentInputFrame(web_contents(), params)
+           ? AgentInputFrame(web_contents(), params)
+           : web_contents()->GetPrimaryMainFrame())
+          ->GetWeakDocumentPtr(),
+      AgentInputFrame(web_contents(), params) != nullptr ||
+          params.Has("_sequenceId"),
+      params.ValueOrDefault<int>("_sequenceId", 0), shared_event,
+      shared_promise);
+
+  if (event_type == blink::WebInputEvent::Type::kMouseWheel) {
+    RouteAgentInput(web_contents(), params, root_view, point_in_root,
+                    std::move(dispatch_callback));
+  } else {
+    auto* router =
+        content::RenderWidgetHostImpl::From(root_view->GetRenderWidgetHost())
+            ->GetInputEventRouter();
+    if (!router) {
+      shared_promise->RejectWithErrorMessage("No mouse input router available");
+      return handle;
+    }
+    content::RenderWidgetHostViewBase* target_hint = nullptr;
+    std::optional<gfx::PointF> target_location_hint;
+    if (auto* frame = AgentInputFrame(web_contents(), params)) {
+      target_hint =
+          static_cast<content::RenderWidgetHostViewBase*>(frame->GetView());
+      double local_x = 0, local_y = 0;
+      if (!target_hint || !params.Get("_agentLocalX", &local_x) ||
+          !params.Get("_agentLocalY", &local_y)) {
+        shared_promise->RejectWithErrorMessage(
+            "Failed to resolve target widget for mouse event");
+        return handle;
+      }
+      target_location_hint = gfx::PointF(local_x, local_y);
+      // Target input carries element-local offsets in x/y. Resolve its real
+      // root position before capture selection or cross-frame boundary events.
+      const gfx::PointF root_location =
+          target_hint->TransformPointToRootCoordSpaceF(*target_location_hint);
+      if (!std::isfinite(root_location.x()) ||
+          !std::isfinite(root_location.y())) {
+        shared_promise->RejectWithErrorMessage("Invalid target coordinates");
+        return handle;
+      }
+      (*shared_event)->SetPositionInWidget(root_location);
+      ActivateAgentInputRouter(
+          content::RenderWidgetHostImpl::From(frame->GetRenderWidgetHost()));
+    }
+    router->FindMouseEventTargetAndCallback(
+        root_view, **shared_event, target_hint, target_location_hint,
+        base::BindOnce(
+            [](base::OnceCallback<void(
+                   base::WeakPtr<content::RenderWidgetHostViewBase>,
+                   std::optional<gfx::PointF>)> callback,
+               base::WeakPtr<input::RenderWidgetHostViewInput> target,
+               std::optional<gfx::PointF> point) {
+              auto* view =
+                  target ? static_cast<content::RenderWidgetHostViewBase*>(
+                               target.get())
+                         : nullptr;
+              std::move(callback).Run(view ? view->GetWeakPtr() : nullptr,
+                                      point);
+            },
+            std::move(dispatch_callback)));
+  }
 
   return handle;
 }
 
 namespace {
 
-v8::Local<v8::Value> DomElementInfoToV8(
-    v8::Isolate* isolate,
-    const mojom::DomElementInfo& info) {
+v8::Local<v8::Value> DomElementInfoToV8(v8::Isolate* isolate,
+                                        const mojom::DomElementInfo& info) {
   auto dict = gin_helper::Dictionary::CreateEmpty(isolate);
+  dict.Set("documentId", info.document_id);
   dict.Set("backendNodeId", info.backend_node_id);
   dict.Set("tagName", info.tag_name);
   dict.Set("x", info.x);
@@ -6098,7 +6545,7 @@ v8::Local<v8::Value> DomBoxModelToV8(v8::Isolate* isolate,
 constexpr int kMaxCrossDocumentDepth = 16;
 
 void MapDomElementInfoToRootViewport(content::RenderFrameHost* frame,
-                                    mojom::DomElementInfo* info) {
+                                     mojom::DomElementInfo* info) {
   if (!frame || !info)
     return;
   content::RenderWidgetHostView* view = frame->GetView();
@@ -6109,11 +6556,20 @@ void MapDomElementInfoToRootViewport(content::RenderFrameHost* frame,
                            ? static_cast<double>(bounds.width()) / info->width
                            : 1.0;
   const double safe_scale = scale == 0.0 ? 1.0 : scale;
+  const float device_scale_factor = view->GetDeviceScaleFactor();
+  if (!std::isfinite(device_scale_factor) || device_scale_factor <= 0.f)
+    return;
   gfx::PointF origin(bounds.x(), bounds.y());
   gfx::PointF bottom_right(bounds.x() + bounds.width(),
                            bounds.y() + bounds.height());
+  // BoundsInWidget uses physical pixels, while view transforms use DIPs.
+  // Convert around the transform so the frame offset is scaled exactly once.
+  origin.InvScale(device_scale_factor);
+  bottom_right.InvScale(device_scale_factor);
   origin = view->TransformPointToRootCoordSpaceF(origin);
   bottom_right = view->TransformPointToRootCoordSpaceF(bottom_right);
+  origin.Scale(device_scale_factor);
+  bottom_right.Scale(device_scale_factor);
   const gfx::RectF root_bounds(origin.x(), origin.y(),
                                bottom_right.x() - origin.x(),
                                bottom_right.y() - origin.y());
@@ -6147,8 +6603,7 @@ content::RenderFrameHost* ResolveCrossDocumentHop(
   return proxy->frame_tree_node()->current_frame_host();
 }
 
-class AcrossDocumentsSearch
-    : public base::RefCounted<AcrossDocumentsSearch> {
+class AcrossDocumentsSearch : public base::RefCounted<AcrossDocumentsSearch> {
  public:
   AcrossDocumentsSearch(gin_helper::Promise<v8::Local<v8::Value>> promise,
                         bool pierce,
@@ -6173,11 +6628,19 @@ class AcrossDocumentsSearch
   void Finish(content::RenderFrameHost* frame, mojom::DomElementInfoPtr info) {
     if (finished_ || !info)
       return;
+    if (!frame || !frame->IsRenderFrameLive()) {
+      FinishNull();
+      return;
+    }
     finished_ = true;
     MapDomElementInfoToRootViewport(frame, info.get());
     v8::Isolate* isolate = promise_.isolate();
     v8::HandleScope scope(isolate);
-    promise_.Resolve(DomElementInfoToV8(isolate, *info));
+    auto value = DomElementInfoToV8(isolate, *info);
+    gin_helper::Dictionary dict(isolate, value.As<v8::Object>());
+    dict.Set("frameProcessId", frame->GetProcess()->GetDeprecatedID());
+    dict.Set("frameRoutingId", frame->GetRoutingID());
+    promise_.Resolve(value);
   }
 
  private:
@@ -6199,13 +6662,12 @@ void ProbeAcrossDocuments(scoped_refptr<AcrossDocumentsSearch> search,
                           int depth,
                           base::OnceClosure on_miss);
 
-void FollowCrossDocumentHops(
-    scoped_refptr<AcrossDocumentsSearch> search,
-    std::vector<mojom::CrossDocumentHopPtr> hops,
-    content::GlobalRenderFrameHostId parent_id,
-    int depth,
-    size_t index,
-    base::OnceClosure on_miss) {
+void FollowCrossDocumentHops(scoped_refptr<AcrossDocumentsSearch> search,
+                             std::vector<mojom::CrossDocumentHopPtr> hops,
+                             content::GlobalRenderFrameHostId parent_id,
+                             int depth,
+                             size_t index,
+                             base::OnceClosure on_miss) {
   if (!search || search->finished() || index >= hops.size() ||
       depth > kMaxCrossDocumentDepth) {
     if (on_miss)
@@ -6215,7 +6677,8 @@ void FollowCrossDocumentHops(
 
   const mojom::CrossDocumentHop& hop = *hops[index];
   const std::string remainder = hop.remainder_selector;
-  content::RenderFrameHost* parent = content::RenderFrameHost::FromID(parent_id);
+  content::RenderFrameHost* parent =
+      content::RenderFrameHost::FromID(parent_id);
   content::RenderFrameHost* child =
       parent ? ResolveCrossDocumentHop(parent, hop) : nullptr;
   const content::GlobalRenderFrameHostId child_id =
@@ -6295,6 +6758,197 @@ content::RenderFrameHost* GetLiveMainFrame(content::WebContents* contents,
 
 }  // namespace
 
+void WebContents::SetAgentInputActive(bool active) {
+  automation_agent_input_active_ = active && !disposing_ && !destroyed_;
+  if (automation_agent_input_active_ && !agent_input_capture_ &&
+      web_contents()) {
+    // A short-lived capturer keeps hidden input targets producing frames only
+    // while an Agent action or input sequence owns the input lease.
+    // IncrementCapturerCount synchronously changes visibility, which can run
+    // handlers that dispose this wrapper or replace its input lease.
+    auto weak_this = WeakRef();
+    auto capture = web_contents()->IncrementCapturerCount(
+        gfx::Size(), /*stay_hidden=*/true, /*stay_awake=*/false,
+        /*is_activity=*/false);
+    auto* contents = weak_this->Get();
+    if (!contents || contents->disposing_ || contents->destroyed_ ||
+        !contents->automation_agent_input_active_ ||
+        contents->agent_input_capture_) {
+      return;
+    }
+    contents->agent_input_capture_ = std::move(capture);
+  } else if (!automation_agent_input_active_) {
+    agent_input_capture_.RunAndReset();
+  }
+}
+
+v8::Local<v8::Promise> WebContents::FlushAgentInput(int process, int routing) {
+  gin_helper::Promise<void> promise(JavascriptEnvironment::GetIsolate());
+  auto handle = promise.GetHandle();
+  auto* frame = content::RenderFrameHost::FromID(process, routing);
+  if (!frame || !frame->IsRenderFrameLive() ||
+      content::WebContents::FromRenderFrameHost(frame) != web_contents()) {
+    promise.RejectWithErrorMessage("FRAME_UNAVAILABLE");
+    return handle;
+  }
+  auto* host =
+      content::RenderWidgetHostImpl::From(frame->GetRenderWidgetHost());
+  // Unlike WaitForInputProcessed, this does not wait for a CompositorFrame to
+  // be presented on screen (which may never happen for a hidden window).
+  host->GetWidgetInputHandler()->PingMainThread(base::BindOnce(
+      [](gin_helper::Promise<void> promise) { promise.Resolve(); },
+      std::move(promise)));
+  return handle;
+}
+
+v8::Local<v8::Promise> WebContents::GetAgentFrameData(gin::Arguments* args) {
+  gin_helper::Promise<std::string> promise(args->isolate());
+  auto handle = promise.GetHandle();
+  int process = 0, routing = 0, limit = 1000;
+  bool pierce = true;
+  std::string selector;
+  if (!args->GetNext(&process) || !args->GetNext(&routing) ||
+      !args->GetNext(&limit) || !args->GetNext(&pierce) ||
+      !args->GetNext(&selector)) {
+    promise.RejectWithErrorMessage("INVALID_AGENT_FRAME_ARGUMENTS");
+    return handle;
+  }
+  auto* frame = content::RenderFrameHost::FromID(process, routing);
+  if (!frame || !frame->IsRenderFrameLive() ||
+      content::WebContents::FromRenderFrameHost(frame) != web_contents()) {
+    promise.RejectWithErrorMessage("FRAME_UNAVAILABLE");
+    return handle;
+  }
+  auto remote = std::make_unique<mojo::Remote<mojom::ElectronRenderer>>();
+  frame->GetRemoteInterfaces()->GetInterface(
+      remote->BindNewPipeAndPassReceiver());
+  auto* raw = remote.get();
+  (*raw)->GetAgentFrameData(
+      std::clamp(limit, 1, 5000), pierce, selector,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(
+              [](gin_helper::Promise<std::string> promise,
+                 std::unique_ptr<mojo::Remote<mojom::ElectronRenderer>>,
+                 int process, const std::string& json) {
+                if (json.empty()) {
+                  // A dying renderer closes its pipe before its OS handle is
+                  // signaled or RenderProcessHost receives the exit event.
+                  // Allow a short asynchronous grace period to classify it;
+                  // never block the UI thread waiting for process teardown.
+                  content::GetUIThreadTaskRunner({})->PostDelayedTask(
+                      FROM_HERE,
+                      base::BindOnce(
+                          [](gin_helper::Promise<std::string> promise,
+                             int process) {
+                            auto* host =
+                                content::RenderProcessHost::FromID(process);
+                            bool process_gone =
+                                !host || !host->IsInitializedAndNotDead();
+#if BUILDFLAG(IS_WIN)
+                            if (!process_gone) {
+                              process_gone = !host->GetProcess().IsValid() ||
+                                             !host->GetProcess().IsRunning();
+                            }
+#endif
+                            promise.RejectWithErrorMessage(
+                                process_gone ? "RENDER_PROCESS_GONE"
+                                             : "FRAME_DISCONNECTED");
+                          },
+                          std::move(promise), process),
+                      base::Milliseconds(50));
+                  return;
+                }
+                promise.Resolve(json);
+              },
+              std::move(promise), std::move(remote), process),
+          std::string()));
+  return handle;
+}
+
+v8::Local<v8::Promise> WebContents::PrepareAgentTarget(gin::Arguments* args) {
+  gin_helper::Promise<v8::Local<v8::Value>> promise(args->isolate());
+  auto handle = promise.GetHandle();
+  if (disposing_ || destroyed_ || !web_contents()) {
+    promise.RejectWithErrorMessage("WebContents was destroyed");
+    return handle;
+  }
+  if (IsOffScreen()) {
+    promise.RejectWithErrorMessage("OFFSCREEN_AGENT_INPUT_UNSUPPORTED");
+    return handle;
+  }
+  int process = 0, routing = 0, document = 0, node = 0;
+  bool focus = false;
+  bool scroll_into_view = true;
+  if (!args->GetNext(&process) || !args->GetNext(&routing) ||
+      !args->GetNext(&document) || !args->GetNext(&node) ||
+      !args->GetNext(&focus)) {
+    promise.RejectWithErrorMessage("INVALID_AGENT_TARGET");
+    return handle;
+  }
+  args->GetNext(&scroll_into_view);
+  auto* frame = content::RenderFrameHost::FromID(process, routing);
+  if (!frame || !frame->IsRenderFrameLive() ||
+      content::WebContents::FromRenderFrameHost(frame) != web_contents()) {
+    promise.RejectWithErrorMessage("STALE_DOCUMENT_OR_FRAME");
+    return handle;
+  }
+  auto remote = std::make_unique<mojo::Remote<mojom::ElectronRenderer>>();
+  frame->GetRemoteInterfaces()->GetInterface(
+      remote->BindNewPipeAndPassReceiver());
+  auto* raw = remote.get();
+  (*raw)->PrepareAgentTarget(
+      document, node, focus, scroll_into_view, false,
+      base::BindOnce(
+          [](gin_helper::Promise<v8::Local<v8::Value>> promise,
+             std::unique_ptr<mojo::Remote<mojom::ElectronRenderer>>,
+             content::WeakDocumentPtr document, mojom::DomElementInfoPtr info,
+             const std::string& error) {
+            if (!info) {
+              promise.RejectWithErrorMessage(error);
+              return;
+            }
+            auto* frame = document.AsRenderFrameHostIfValid();
+            if (!frame || !frame->IsRenderFrameLive()) {
+              promise.RejectWithErrorMessage("STALE_DOCUMENT_OR_FRAME");
+              return;
+            }
+            ActivateAgentInputRouter(content::RenderWidgetHostImpl::From(
+                frame->GetRenderWidgetHost()));
+            frame->GetRenderWidgetHost()->InsertVisualStateCallback(
+                base::BindOnce(
+                    [](gin_helper::Promise<v8::Local<v8::Value>> promise,
+                       mojom::DomElementInfoPtr info,
+                       content::WeakDocumentPtr document, bool success) {
+                      if (!success) {
+                        promise.RejectWithErrorMessage(
+                            "VISUAL_STATE_UNAVAILABLE");
+                        return;
+                      }
+                      auto* frame = document.AsRenderFrameHostIfValid();
+                      auto* view = frame ? frame->GetView() : nullptr;
+                      if (!view) {
+                        promise.RejectWithErrorMessage(
+                            "STALE_DOCUMENT_OR_FRAME");
+                        return;
+                      }
+                      v8::HandleScope scope(promise.isolate());
+                      auto value = DomElementInfoToV8(promise.isolate(), *info);
+                      gin_helper::Dictionary dict(promise.isolate(),
+                                                  value.As<v8::Object>());
+                      dict.Set("deviceScaleFactor",
+                               view->GetDeviceScaleFactor());
+                      dict.Set("documentToken",
+                               content::RenderFrameHostImpl::From(frame)
+                                   ->GetDocumentToken()
+                                   .ToString());
+                      promise.Resolve(value);
+                    },
+                    std::move(promise), std::move(info), document));
+          },
+          std::move(promise), std::move(remote), frame->GetWeakDocumentPtr()));
+  return handle;
+}
+
 v8::Local<v8::Promise> WebContents::QuerySelectorDeep(gin::Arguments* args) {
   v8::Isolate* isolate = args->isolate();
   gin_helper::Promise<v8::Local<v8::Value>> promise(isolate);
@@ -6329,7 +6983,7 @@ v8::Local<v8::Promise> WebContents::QuerySelectorDeep(gin::Arguments* args) {
   (*raw_ptr)->QuerySelectorDeep(
       selector, pierce, scroll_into_view,
       base::BindOnce(
-          [](std::unique_ptr<mojo::Remote<mojom::ElectronRenderer>> ,
+          [](std::unique_ptr<mojo::Remote<mojom::ElectronRenderer>>,
              gin_helper::Promise<v8::Local<v8::Value>> promise, bool found,
              mojom::DomElementInfoPtr info) {
             v8::Isolate* isolate = promise.isolate();
@@ -6429,6 +7083,10 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
   v8::Isolate* isolate = args->isolate();
   gin_helper::Promise<void> promise(isolate);
   v8::Local<v8::Promise> handle = promise.GetHandle();
+  if (disposing_ || destroyed_ || !web_contents()) {
+    promise.RejectWithErrorMessage("WebContents was destroyed");
+    return handle;
+  }
 
   std::string selector;
   if (!args->GetNext(&selector) || selector.empty()) {
@@ -6458,6 +7116,12 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
     return handle;
   }
 
+  if (event_button == blink::WebPointerProperties::Button::kNoButton ||
+      click_count < 1 || click_count > 3 || modifiers < 0 || modifiers > 15) {
+    promise.RejectWithErrorMessage("Invalid clickSelector options");
+    return handle;
+  }
+
   if (IsOffScreen()) {
     promise.RejectWithErrorMessage(
         "clickSelector is not supported for offscreen webContents");
@@ -6479,7 +7143,7 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
   (*raw_ptr)->QuerySelectorDeep(
       selector, pierce, scroll_into_view,
       base::BindOnce(
-          [](base::WeakPtr<WebContents> self,
+          [](WebContents* self,
              std::unique_ptr<mojo::Remote<mojom::ElectronRenderer>>,
              blink::WebPointerProperties::Button event_button,
              int button_modifiers, int click_count, int modifiers,
@@ -6501,7 +7165,7 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
             const double x = info->x + info->width / 2.0;
             const double y = info->y + info->height / 2.0;
             const int event_modifiers =
-                GetDispatchMouseEventModifiers(modifiers, 0) | button_modifiers;
+                GetDispatchMouseEventModifiers(modifiers, 0);
             const base::TimeTicks event_timestamp =
                 GetDispatchMouseEventTimeTicks(std::nullopt);
             float scale_factor =
@@ -6518,7 +7182,12 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
 
             auto make_event = [&](blink::WebInputEvent::Type type) {
               auto event = std::make_unique<blink::WebMouseEvent>(
-                  type, event_modifiers, event_timestamp);
+                  type,
+                  event_modifiers |
+                      (type == blink::WebInputEvent::Type::kMouseDown
+                           ? button_modifiers
+                           : 0),
+                  event_timestamp);
               event->button = event_button;
               event->click_count = click_count;
               event->pointer_type =
@@ -6544,12 +7213,13 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
             wc_impl->GetRenderWidgetHostAtPointAsynchronously(
                 root_view, point_in_root,
                 base::BindOnce(
-                    [](base::WeakPtr<WebContents> self,
+                    [](WebContents* self,
                        std::shared_ptr<std::unique_ptr<blink::WebMouseEvent>>
                            pressed,
                        std::shared_ptr<std::unique_ptr<blink::WebMouseEvent>>
                            released,
                        std::shared_ptr<gin_helper::Promise<void>> promise,
+                       int click_count,
                        base::WeakPtr<content::RenderWidgetHostViewBase> target,
                        std::optional<gfx::PointF> point) {
                       if (!self || !self->web_contents()) {
@@ -6564,10 +7234,11 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
                       }
 
                       gfx::Rect bounds = target->GetViewBounds();
-                      for (auto* event_ptr : {pressed->get(), released->get()}) {
+                      for (auto* event_ptr :
+                           {pressed->get(), released->get()}) {
                         event_ptr->SetPositionInWidget(*point);
-                        event_ptr->SetPositionInScreen(*point +
-                                                       bounds.OffsetFromOrigin());
+                        event_ptr->SetPositionInScreen(
+                            *point + bounds.OffsetFromOrigin());
                       }
 
                       auto* widget_host = content::RenderWidgetHostImpl::From(
@@ -6578,14 +7249,20 @@ v8::Local<v8::Promise> WebContents::ClickSelector(gin::Arguments* args) {
                         return;
                       }
 
+                      ActivateAgentInputRouter(widget_host);
                       widget_host->Focus();
-                      widget_host->ForwardMouseEvent(**pressed);
-                      widget_host->ForwardMouseEvent(**released);
+                      for (int count = 1; count <= click_count; ++count) {
+                        (*pressed)->click_count = count;
+                        (*released)->click_count = count;
+                        widget_host->ForwardMouseEvent(**pressed);
+                        widget_host->ForwardMouseEvent(**released);
+                      }
                       promise->Resolve();
                     },
-                    self, shared_pressed, shared_released, shared_promise));
+                    self->WeakRef(), shared_pressed, shared_released,
+                    shared_promise, click_count));
           },
-          GetWeakPtr(), std::move(electron_renderer), event_button,
+          WeakRef(), std::move(electron_renderer), event_button,
           button_modifiers, click_count, modifiers, std::move(promise)));
   return handle;
 }
@@ -6642,12 +7319,31 @@ v8::Local<v8::Promise> WebContents::SetFileInputFiles(gin::Arguments* args) {
   if (args->GetNext(&options))
     options.Get("pierce", &pierce);
 
+  std::vector<base::FilePath> file_paths;
+  file_paths.reserve(paths.size());
+  for (const auto& path : paths) {
+    base::FilePath file_path = base::FilePath::FromUTF8Unsafe(path);
+    if (!file_path.IsAbsolute() || file_path.ReferencesParent()) {
+      promise.RejectWithErrorMessage("'files' must contain absolute paths");
+      return handle;
+    }
+    file_paths.push_back(std::move(file_path));
+  }
+
   std::string error;
   auto* frame_host = GetLiveMainFrame(web_contents(), &error);
   if (!frame_host) {
     promise.RejectWithErrorMessage(error);
     return handle;
   }
+
+  // Match the normal file chooser's renderer grants. Without them, navigating
+  // away with selected files serializes an unreadable file into PageState and
+  // Chromium terminates the renderer (RFH_CAN_ACCESS_FILES_OF_PAGE_STATE).
+  auto* security_policy = content::ChildProcessSecurityPolicy::GetInstance();
+  const auto process_id = frame_host->GetProcess()->GetID();
+  for (const auto& file_path : file_paths)
+    security_policy->GrantReadFile(process_id, file_path);
 
   auto electron_renderer =
       std::make_unique<mojo::Remote<mojom::ElectronRenderer>>();
@@ -6673,13 +7369,23 @@ v8::Local<v8::Promise> WebContents::SetFileInputFiles(gin::Arguments* args) {
 
 v8::Local<v8::Promise> WebContents::DispatchKeyEvent(gin::Arguments* args) {
   v8::Isolate* isolate = args->isolate();
-  gin_helper::Promise<void> promise(isolate);
-  v8::Local<v8::Promise> handle = promise.GetHandle();
-
   gin_helper::Dictionary params;
   if (!args->GetNext(&params)) {
+    gin_helper::Promise<void> promise(isolate);
     promise.RejectWithErrorMessage(
         "Expected an object matching CDP Input.dispatchKeyEvent params");
+    return promise.GetHandle();
+  }
+  return DispatchKeyEventParams(isolate, params);
+}
+
+v8::Local<v8::Promise> WebContents::DispatchKeyEventParams(
+    v8::Isolate* isolate,
+    gin_helper::Dictionary params) {
+  gin_helper::Promise<void> promise(isolate);
+  auto handle = promise.GetHandle();
+  if (disposing_ || destroyed_ || !web_contents()) {
+    promise.RejectWithErrorMessage("WebContents was destroyed");
     return handle;
   }
 
@@ -6710,8 +7416,8 @@ v8::Local<v8::Promise> WebContents::DispatchKeyEvent(gin::Arguments* args) {
   if (params.Get("timestamp", &timestamp_value))
     timestamp = timestamp_value;
 
-  int event_modifiers = GetDispatchKeyEventModifiers(modifiers, auto_repeat,
-                                                     is_keypad, location);
+  int event_modifiers =
+      GetDispatchKeyEventModifiers(modifiers, auto_repeat, is_keypad, location);
   input::NativeWebKeyboardEvent event(
       event_type, event_modifiers, GetDispatchMouseEventTimeTicks(timestamp));
 
@@ -6762,8 +7468,18 @@ v8::Local<v8::Promise> WebContents::DispatchKeyEvent(gin::Arguments* args) {
     return handle;
   }
 
+  int agent_process = 0;
+  const bool agent = params.Get("_agentProcessId", &agent_process);
+  auto* agent_frame = agent ? AgentInputFrame(web_contents(), params) : nullptr;
+  if (agent && !agent_frame) {
+    promise.RejectWithErrorMessage("STALE_DOCUMENT_OR_FRAME");
+    return handle;
+  }
   content::RenderWidgetHostImpl* widget_host =
-      GetFocusedDispatchWidgetHost(web_contents());
+      agent ? (agent_frame ? content::RenderWidgetHostImpl::From(
+                                 agent_frame->GetRenderWidgetHost())
+                           : nullptr)
+            : GetFocusedDispatchWidgetHost(web_contents());
   if (!widget_host) {
     promise.RejectWithErrorMessage("No RenderWidgetHost available");
     return handle;
@@ -6776,9 +7492,23 @@ v8::Local<v8::Promise> WebContents::DispatchKeyEvent(gin::Arguments* args) {
   for (const std::string& command : commands)
     edit_commands.push_back(blink::mojom::EditCommand::New(command, ""));
 
+  if (widget_host->IsIgnoringInputEvents()) {
+    promise.RejectWithErrorMessage("INPUT_IGNORED");
+    return handle;
+  }
+  AgentInputDispatchObserver observer;
+  widget_host->AddInputEventObserver(&observer);
+  auto host_alive = widget_host->GetWeakPtr();
+  ActivateAgentInputRouter(widget_host);
   widget_host->Focus();
   widget_host->ForwardKeyboardEventWithCommands(event, ui::LatencyInfo(),
                                                 std::move(edit_commands));
+  if (host_alive)
+    host_alive->RemoveInputEventObserver(&observer);
+  if (agent && !observer.queued) {
+    promise.RejectWithErrorMessage("INPUT_NOT_QUEUED");
+    return handle;
+  }
   promise.Resolve();
   return handle;
 }
@@ -6787,11 +7517,22 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
   v8::Isolate* isolate = args->isolate();
   gin_helper::Promise<void> promise(isolate);
   v8::Local<v8::Promise> handle = promise.GetHandle();
+  if (disposing_ || destroyed_ || !web_contents()) {
+    promise.RejectWithErrorMessage("WebContents was destroyed");
+    return handle;
+  }
 
   gin_helper::Dictionary params;
   if (!args->GetNext(&params)) {
     promise.RejectWithErrorMessage(
         "Expected an object matching CDP Input.dispatchTouchEvent params");
+    return handle;
+  }
+
+  int agent_process = 0;
+  if (params.Get("_agentProcessId", &agent_process) &&
+      !AgentInputFrame(web_contents(), params)) {
+    promise.RejectWithErrorMessage("STALE_DOCUMENT_OR_FRAME");
     return handle;
   }
 
@@ -6815,8 +7556,7 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
     promise.RejectWithErrorMessage("'touchPoints' must be an array");
     return handle;
   }
-  v8::Local<v8::Array> touch_points_array =
-      touch_points_value.As<v8::Array>();
+  v8::Local<v8::Array> touch_points_array = touch_points_value.As<v8::Array>();
 
   int modifiers = 0;
   params.Get("modifiers", &modifiers);
@@ -6851,6 +7591,10 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
   }
 
   float scale_factor = GetDispatchMouseEventScaleFactor(web_contents());
+  double agent_scale = 1;
+  if (params.Get("_agentScale", &agent_scale) && std::isfinite(agent_scale) &&
+      agent_scale > 0)
+    scale_factor = agent_scale;
   int event_modifiers = GetDispatchMouseEventModifiers(modifiers, 0);
   base::TimeTicks event_timestamp = GetDispatchMouseEventTimeTicks(timestamp);
 
@@ -6978,23 +7722,28 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
   }
 
   auto* root_view = static_cast<content::RenderWidgetHostViewBase*>(view);
-  auto* wc_impl = static_cast<content::WebContentsImpl*>(web_contents());
   gfx::PointF point_in_root = events[0].touches[0].PositionInWidget();
   auto shared_events =
       std::make_shared<std::vector<blink::WebTouchEvent>>(std::move(events));
   auto shared_promise =
       std::make_shared<gin_helper::Promise<void>>(std::move(promise));
 
-  wc_impl->GetRenderWidgetHostAtPointAsynchronously(
-      root_view, point_in_root,
+  RouteAgentInput(
+      web_contents(), params, root_view, point_in_root,
       base::BindOnce(
-          [](base::WeakPtr<WebContents> self,
+          [](WebContents* self, uint64_t generation,
+             content::WeakDocumentPtr document,
              std::shared_ptr<std::vector<blink::WebTouchEvent>> events,
              std::shared_ptr<gin_helper::Promise<void>> promise,
              base::WeakPtr<content::RenderWidgetHostViewBase> target,
              std::optional<gfx::PointF> point) {
             if (!self || !self->web_contents()) {
               promise->RejectWithErrorMessage("WebContents was destroyed");
+              return;
+            }
+            if (self->automation_input_generation_ != generation ||
+                !document.AsRenderFrameHostIfValid()) {
+              promise->RejectWithErrorMessage("AUTOMATION_INPUT_CANCELLED");
               return;
             }
             if (!target || !point.has_value()) {
@@ -7023,13 +7772,22 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
                 gfx::PointF touch_point = event.touches[j].PositionInWidget();
                 gfx::PointF position_in_widget(touch_point.x() + delta.x(),
                                                touch_point.y() + delta.y());
-                event.touches[j].SetPositionInWidget(position_in_widget);
+                // TouchEmulator injects in root-view coordinates and its
+                // router transforms them into the child's coordinates again.
+                event.touches[j].SetPositionInWidget(
+                    target->TransformPointToRootCoordSpaceF(
+                        position_in_widget));
                 gfx::Rect bounds = target->GetViewBounds();
-                event.touches[j].SetPositionInScreen(
-                    position_in_widget + bounds.OffsetFromOrigin());
+                event.touches[j].SetPositionInScreen(position_in_widget +
+                                                     bounds.OffsetFromOrigin());
               }
             }
 
+            if (widget_host->IsIgnoringInputEvents()) {
+              promise->RejectWithErrorMessage("INPUT_IGNORED");
+              return;
+            }
+            ActivateAgentInputRouter(widget_host);
             widget_host->Focus();
             auto* emulator =
                 widget_host->GetTouchEmulator(/*create_if_necessary=*/true);
@@ -7037,9 +7795,8 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
               promise->RejectWithErrorMessage("Touch emulator unavailable");
               return;
             }
-            emulator->Enable(
-                input::TouchEmulator::Mode::kInjectingTouchEvents,
-                ui::GestureProviderConfigType::CURRENT_PLATFORM);
+            emulator->Enable(input::TouchEmulator::Mode::kInjectingTouchEvents,
+                             ui::GestureProviderConfigType::CURRENT_PLATFORM);
             for (size_t i = 0; i < events->size(); ++i) {
               emulator->InjectTouchEvent(
                   (*events)[i], target.get(),
@@ -7051,8 +7808,17 @@ v8::Local<v8::Promise> WebContents::DispatchTouchEvent(gin::Arguments* args) {
                             promise)
                       : base::OnceClosure());
             }
+            // Flush the renderer input queue without waiting for an on-screen
+            // presentation; hidden widgets may never produce that signal.
+            widget_host->GetWidgetInputHandler()->PingMainThread(
+                base::DoNothing());
           },
-          GetWeakPtr(), shared_events, shared_promise));
+          WeakRef(), automation_input_generation_,
+          (AgentInputFrame(web_contents(), params)
+               ? AgentInputFrame(web_contents(), params)
+               : web_contents()->GetPrimaryMainFrame())
+              ->GetWeakDocumentPtr(),
+          shared_events, shared_promise));
 
   return handle;
 }
@@ -8382,10 +9148,17 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
       .SetMethod<&WebContents::IsFocused>("isFocused")
       .SetMethod<&WebContents::SendInputEvent>("sendInputEvent")
       .SetMethod<&WebContents::DispatchMouseEvent>("dispatchMouseEvent")
+      .SetMethod<&WebContents::RunInputSequence>("_runInputSequence")
+      .SetMethod<&WebContents::CancelInputSequence>("_cancelInputSequence")
+      .SetMethod<&WebContents::GetAgentFrameData>("_getAgentFrameData")
+      .SetMethod<&WebContents::PrepareAgentTarget>("_prepareAgentTarget")
+      .SetMethod<&WebContents::FlushAgentInput>("_flushAgentInput")
+      .SetMethod<&WebContents::SetAgentInputActive>("_setAgentInputActive")
       .SetMethod<&WebContents::QuerySelectorDeep>("querySelectorDeep")
-      .SetMethod<&WebContents::QuerySelectorAcrossDocuments>("querySelectorAcrossDocuments")
+      .SetMethod<&WebContents::QuerySelectorAcrossDocuments>(
+          "querySelectorAcrossDocuments")
       .SetMethod<&WebContents::GetNodeBoxModel>("getNodeBoxModel")
-      .SetMethod<&WebContents::ClickSelector>("clickSelector")
+      .SetMethod<&WebContents::ClickSelector>("_clickElementSelector")
       .SetMethod<&WebContents::SetFileInputFiles>("setFileInputFiles")
       .SetMethod<&WebContents::DispatchKeyEvent>("dispatchKeyEvent")
       .SetMethod<&WebContents::DispatchTouchEvent>("dispatchTouchEvent")

@@ -12,11 +12,6 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": [
-    "spec",
-    "typings"
-  ],
-  "exclude": [
-    "spec/fixtures/type-stripping"
-  ]
+  "include": ["spec", "typings"],
+  "exclude": ["spec/fixtures/type-stripping", "typings/agent-automation.d.ts"]
 }

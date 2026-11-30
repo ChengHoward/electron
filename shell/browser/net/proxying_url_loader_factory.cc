@@ -1009,7 +1009,7 @@ void ProxyingURLLoaderFactory::CreateLoaderAndStart(
       EnrichSyntheticNavigationResponseHead(head.get(), request.url,
                                             override_data->body.size());
 
-      // No ACAO:* 鈥?unlike protocol string helpers 鈥?so the document does not
+      // No ACAO:* —unlike protocol string helpers —so the document does not
       // look like a CORS-padded synthetic buffer response.
       ElectronURLLoaderFactory::SendContents(std::move(client), std::move(head),
                                              std::move(override_data->body),

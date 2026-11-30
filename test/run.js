@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const electron = process.env.ELECTRON_EXEC
-  || path.resolve(__dirname, '../../out/Release/electron.exe');
+  || path.resolve(__dirname, '../../out/Release', process.platform === 'win32' ? 'electron.exe' : 'electron');
 const script = path.join(__dirname, 'custom-apis.js');
 
 if (!fs.existsSync(electron)) {
@@ -13,6 +13,10 @@ if (!fs.existsSync(electron)) {
 }
 
 const child = spawn(electron, [script], { stdio: 'inherit' });
+child.on('error', (error) => {
+  console.error('无法启动 Electron 测试:', error.message);
+  process.exitCode = 1;
+});
 child.on('exit', (code, signal) => {
   if (signal) {
     console.error('测试进程被信号结束:', signal);

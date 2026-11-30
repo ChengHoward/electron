@@ -4,8 +4,6 @@
     "noEmit": true,
     "rootDir": ".."
   },
-  "include": [
-    "lib",
-    "typings"
-  ]
+  "include": ["lib", "typings"],
+  "exclude": ["electron.d.ts", "typings/agent-automation.d.ts"]
 }
