@@ -135,7 +135,8 @@ async function testDomApis() {
     const implicit = await wc.querySelectorAcrossDocuments('input[type="checkbox"]');
     assert(implicit && implicit.tagName.toLowerCase() === 'input', '未写 iframe 时没有搜到子文档');
 
-    await wc.clickElement({ selector: '#inner' });
+    const clickResult = await wc.clickElement({ selector: '#inner' });
+    assert(clickResult.status === 'dispatched', 'clickElement 未派发: ' + JSON.stringify(clickResult));
     const trusted = await waitFor(() => wc.executeJavaScript('window.__clicked === true'));
     assert(trusted, 'clickSelector 没有产生可信点击');
     assert(wc.debugger.isAttached() === false, '点击时附加了 debugger');

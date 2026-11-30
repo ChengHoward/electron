@@ -1663,7 +1663,7 @@ Object.defineProperty(WebContents.prototype, 'clickElement', {
     const requestedTarget = options.target ? { ...options.target } : undefined;
     const selector = options.selector;
     const scrollIntoView = options.scrollIntoView !== false;
-    const lookup = { pierce: options.pierce, scrollIntoView };
+    const lookup = { pierce: options.pierce ?? true, scrollIntoView };
     // Queue the entire click, so another target operation cannot interleave
     // between a press and its release, or between the two clicks of a double click.
     return queueAgentOperation(this, async () => {
