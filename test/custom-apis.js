@@ -6,6 +6,16 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'electron-custom-apis-'));
+app.setPath('userData', userData);
+process.once('exit', () => {
+  try {
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (error) {
+    console.warn(`[custom] 临时配置目录清理失败: ${error.message}`);
+  }
+});
+
 const results = [];
 
 function record(name, ok, detail) {
