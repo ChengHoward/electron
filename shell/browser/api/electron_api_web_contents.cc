@@ -1365,7 +1365,8 @@ class WebContents::NativeLifecycle final
   }
   bool GetBackgroundThrottling() const override {
     if (auto* contents = contents_.Get())
-      return contents->GetBackgroundThrottling();
+      return contents->GetBackgroundThrottling() &&
+             !contents->automation_agent_input_active_;
     return true;
   }
   Profile* GetProfile() override { return nullptr; }
@@ -6758,6 +6759,12 @@ content::RenderFrameHost* GetLiveMainFrame(content::WebContents* contents,
 
 void WebContents::SetAgentInputActive(bool active) {
   automation_agent_input_active_ = active && !disposing_ && !destroyed_;
+  // A hidden capturer keeps renderer widgets painting, but the owning
+  // compositor's invisible display can still stop their BeginFrames. Keep
+  // that display running for this lease without changing the public setting.
+  // Notify before capture changes, which can synchronously destroy this object.
+  if (native_lifecycle_->owner_window_)
+    native_lifecycle_->owner_window_->UpdateBackgroundThrottlingState();
   if (automation_agent_input_active_ && !agent_input_capture_ &&
       web_contents()) {
     // A short-lived capturer keeps hidden input targets producing frames only

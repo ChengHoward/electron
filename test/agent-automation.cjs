@@ -221,6 +221,7 @@ app
     });
     await check('trusted touch routing in OOPIF', async () => {
       win.hide();
+      assert.equal(wc.getBackgroundThrottling(), true);
       const button = (await wc.findAgentElements({ name: 'Submit form' })).elements.find(
         (e) => e.target.processId === target.processId
       );
@@ -230,8 +231,10 @@ app
         touchPoints: [{ id: 0, offset: { x: 10, y: 10 } }]
       });
       assert.equal(start.status, 'dispatched', JSON.stringify(start));
+      assert.equal(wc.getBackgroundThrottling(), true, 'input lease changed the configured throttling');
       const end = await wc.dispatchTouchEvent({ target: button.target, type: 'touchEnd', touchPoints: [] });
       assert.equal(end.status, 'dispatched', JSON.stringify(end));
+      assert.equal(wc.getBackgroundThrottling(), true, 'input release changed the configured throttling');
       await delay(100);
       const frame = wc.mainFrame.framesInSubtree.find((f) => f.processId === target.processId);
       const events = await frame.executeJavaScript('window.events');
