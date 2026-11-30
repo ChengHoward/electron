@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
+const { once } = require('node:events');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 app.commandLine.appendSwitch('site-per-process');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'electron-sequence-')));
@@ -319,11 +320,13 @@ app
       try {
         await temporary.loadURL('about:blank');
         const contents = temporary.webContents;
+        const destroyed = once(contents, 'destroyed');
         const result = await contents.dispatchInputSequence([mouse('mouseMoved')]).then((result) => {
           temporary.destroy();
           return result;
         });
         assert.equal(result.status, 'completed', JSON.stringify(result));
+        await destroyed;
         assert.equal(contents.isDestroyed(), true);
         await completed([mouse('mouseMoved')]);
       } finally {

@@ -117,8 +117,12 @@ app
       );
       await check(`${method}: process exit ends pending read promptly`, () =>
         withPage(async (wc) => {
-          // Keep the renderer busy so the real native request is pending when killed.
-          const busy = wc.executeJavaScript('while (true) {}').catch(() => {});
+          // Wait until the busy script starts; executeJavaScript itself queues it.
+          const marker = `agent-style-busy-${method}-${wc.id}`;
+          const entered = once(wc, 'console-message', { signal: AbortSignal.timeout(2000) });
+          const busy = wc.executeJavaScript(`console.log(${JSON.stringify(marker)}); while (true) {}`).catch(() => {});
+          const [message] = await entered;
+          assert.equal(message.message, marker);
           const gone = once(wc, 'render-process-gone');
           const started = Date.now();
           const pending =
