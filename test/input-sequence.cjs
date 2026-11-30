@@ -304,6 +304,32 @@ app
       assert.equal(await inspect('events.length'), 0);
       await completed([mouse('mouseMoved')]);
     });
+    await check('a native promise continuation can replace its settled sequence', async () => {
+      const first = wc.dispatchInputSequence([mouse('mouseMoved')]);
+      const second = await first.then((result) => {
+        assert.equal(result.status, 'completed', JSON.stringify(result));
+        return wc.dispatchInputSequence([mouse('mouseMoved')]);
+      });
+      assert.equal(second.status, 'completed', JSON.stringify(second));
+      assert.equal(second.dispatchedCount, 1);
+      await completed([mouse('mouseMoved')]);
+    });
+    await check('a native promise continuation can destroy its WebContents', async () => {
+      const temporary = new BrowserWindow({ show: false });
+      try {
+        await temporary.loadURL('about:blank');
+        const contents = temporary.webContents;
+        const result = await contents.dispatchInputSequence([mouse('mouseMoved')]).then((result) => {
+          temporary.destroy();
+          return result;
+        });
+        assert.equal(result.status, 'completed', JSON.stringify(result));
+        assert.equal(contents.isDestroyed(), true);
+        await completed([mouse('mouseMoved')]);
+      } finally {
+        if (!temporary.isDestroyed()) temporary.destroy();
+      }
+    });
     await check('destroying a WebContents settles its running job', async () => {
       const temporary = new BrowserWindow({ show: false });
       await temporary.loadURL('about:blank');
