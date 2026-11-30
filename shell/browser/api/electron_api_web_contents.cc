@@ -3674,8 +3674,6 @@ void WebContents::DidFinishNavigation(
     NavigationResponseOverrideRegistry::Get()->Unregister(web_contents());
   }
 
-  base::AutoReset<bool> resetter(&is_emitting_event_, true);
-
   bool is_main_frame = navigation_handle->IsInMainFrame();
   content::RenderFrameHost* frame_host =
       navigation_handle->GetRenderFrameHost();
