@@ -42,14 +42,19 @@ void RunningState(const v8::FunctionCallbackInfo<v8::Value>& info) {
 
 void InvokeInstallState(const v8::FunctionCallbackInfo<v8::Value>& info) {
   v8::Isolate* isolate = info.GetIsolate();
-  if (info.Data().IsEmpty() || !info.Data()->IsFunction()) {
+  v8::Local<v8::Data> data = info.Data();
+  if (data.IsEmpty() || !data->IsValue()) {
+    return;
+  }
+  v8::Local<v8::Value> callback = data.As<v8::Value>();
+  if (!callback->IsFunction()) {
     return;
   }
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
   v8::Local<v8::Value> state =
       v8::String::NewFromUtf8Literal(isolate, "not_installed");
   v8::Local<v8::Value> argv[] = {state};
-  std::ignore = info.Data().As<v8::Function>()->Call(
+  std::ignore = callback.As<v8::Function>()->Call(
       context, v8::Undefined(isolate), 1, argv);
 }
 
