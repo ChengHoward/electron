@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -2049,13 +2050,178 @@ namespace {
 
 using electron::api::Session;
 
+// Read supported factory options directly. V8ValueConverter drops functions,
+// undefined and symbols, and catches property-getter exceptions internally.
+// Reading the environment through that converter would weaken its schema and
+// could evaluate a getter twice. Snapshot each supported value exactly once.
+// Keep this in sync if BrowserContext adds another supported creation option.
+bool ReadSessionOptions(gin::Arguments* args, base::DictValue* options) {
+  v8::Local<v8::Value> raw_options = args->PeekNext();
+  if (raw_options.IsEmpty())
+    return true;
+  if (!args->GetNext(&raw_options))
+    return false;
+  if (raw_options->IsUndefined())
+    return true;
+  if (!raw_options->IsObject() || raw_options->IsFunction() ||
+      raw_options->IsArray()) {
+    args->ThrowTypeError("Session options must be an object");
+    return false;
+  }
+
+  v8::Isolate* isolate = args->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Object> object = raw_options.As<v8::Object>();
+  const auto environment_key = gin::StringToV8(isolate, "environment");
+  bool owns_environment;
+  if (!object->HasOwnProperty(context, environment_key).To(&owns_environment))
+    return false;  // Preserve the exception from a Proxy trap.
+  if (!owns_environment) {
+    bool has_environment;
+    if (!object->Has(context, environment_key).To(&has_environment))
+      return false;
+    if (has_environment) {
+      args->ThrowTypeError(
+          "environment must be an own property of Session options");
+      return false;
+    }
+  } else {
+    v8::Local<v8::Value> raw_environment;
+    if (!object->Get(context, environment_key).ToLocal(&raw_environment))
+      return false;  // Do not replace a throwing getter's original exception.
+    // An optional environment: undefined is equivalent to omission.
+    if (!raw_environment->IsUndefined()) {
+      if (!raw_environment->IsObject() || raw_environment->IsFunction() ||
+          raw_environment->IsArray()) {
+        args->ThrowTypeError("environment must be an object");
+        return false;
+      }
+      const auto environment = raw_environment.As<v8::Object>();
+      v8::Local<v8::Array> keys;
+      if (!environment
+               ->GetOwnPropertyNames(context, v8::ALL_PROPERTIES,
+                                     v8::KeyConversionMode::kConvertToString)
+               .ToLocal(&keys))
+        return false;
+      std::set<std::string> expected_keys = {"locale", "languages",
+                                             "timezoneId"};
+      if (keys->Length() != expected_keys.size()) {
+        args->ThrowTypeError(
+            "environment must contain exactly locale, languages and "
+            "timezoneId");
+        return false;
+      }
+      for (uint32_t index = 0; index < keys->Length(); ++index) {
+        v8::Local<v8::Value> key;
+        if (!keys->Get(context, index).ToLocal(&key))
+          return false;
+        std::string name;
+        if (!key->IsString() || !gin::ConvertFromV8(isolate, key, &name) ||
+            expected_keys.erase(name) != 1) {
+          args->ThrowTypeError("environment contains an unknown property");
+          return false;
+        }
+      }
+
+      base::DictValue snapshot;
+      for (const char* field : {"locale", "languages", "timezoneId"}) {
+        const auto key = gin::StringToV8(isolate, field);
+        bool owns_field;
+        if (!environment->HasOwnProperty(context, key).To(&owns_field))
+          return false;
+        if (!owns_field) {
+          args->ThrowTypeError("environment fields must be own properties");
+          return false;
+        }
+        v8::Local<v8::Value> value;
+        if (!environment->Get(context, key).ToLocal(&value))
+          return false;
+        if (std::string_view(field) != "languages") {
+          std::string text;
+          if (!value->IsString() ||
+              !gin::ConvertFromV8(isolate, value, &text)) {
+            args->ThrowTypeError(
+                "environment locale and timezoneId must be strings");
+            return false;
+          }
+          snapshot.Set(field, std::move(text));
+          continue;
+        }
+        if (!value->IsArray()) {
+          args->ThrowTypeError(
+              "environment.languages must be an array of strings");
+          return false;
+        }
+        const auto languages = value.As<v8::Array>();
+        const uint32_t length = languages->Length();
+        if (length == 0 || length > 16) {
+          args->ThrowTypeError(
+              "environment.languages must contain 1 to 16 tags");
+          return false;
+        }
+        v8::Local<v8::Array> language_keys;
+        if (!languages
+                 ->GetOwnPropertyNames(context, v8::ALL_PROPERTIES,
+                                       v8::KeyConversionMode::kConvertToString)
+                 .ToLocal(&language_keys))
+          return false;
+        // Dense indices and the built-in length property are the only keys.
+        // Counting all properties also rejects extra symbol/nonenumerable keys.
+        if (language_keys->Length() != length + 1) {
+          args->ThrowTypeError(
+              "environment.languages must be a dense array without extra "
+              "properties");
+          return false;
+        }
+        base::ListValue language_values;
+        for (uint32_t index = 0; index < length; ++index) {
+          bool owns_index;
+          if (!languages->HasOwnProperty(context, index).To(&owns_index))
+            return false;
+          if (!owns_index) {
+            args->ThrowTypeError("environment.languages must be a dense array");
+            return false;
+          }
+          v8::Local<v8::Value> item;
+          if (!languages->Get(context, index).ToLocal(&item))
+            return false;
+          std::string language;
+          if (!item->IsString() ||
+              !gin::ConvertFromV8(isolate, item, &language)) {
+            args->ThrowTypeError("environment.languages must contain strings");
+            return false;
+          }
+          language_values.Append(std::move(language));
+        }
+        snapshot.Set(field, std::move(language_values));
+      }
+      options->Set("environment", std::move(snapshot));
+    }
+  }
+
+  const auto cache_key = gin::StringToV8(isolate, "cache");
+  bool owns_cache;
+  if (!object->HasOwnProperty(context, cache_key).To(&owns_cache))
+    return false;
+  if (owns_cache) {
+    v8::Local<v8::Value> cache;
+    if (!object->Get(context, cache_key).ToLocal(&cache))
+      return false;
+    // The existing option only takes effect for a boolean value.
+    if (cache->IsBoolean())
+      options->Set("cache", cache.As<v8::Boolean>()->Value());
+  }
+  return true;
+}
+
 Session* FromPartition(const std::string& partition, gin::Arguments* args) {
   if (!electron::Browser::Get()->is_ready()) {
     args->ThrowTypeError("Session can only be received when app is ready");
     return {};
   }
   base::DictValue options;
-  args->GetNext(&options);
+  if (!ReadSessionOptions(args, &options))
+    return nullptr;
   return Session::FromPartition(args->isolate(), partition, std::move(options));
 }
 
@@ -2065,7 +2231,8 @@ Session* FromPath(const base::FilePath& path, gin::Arguments* args) {
     return {};
   }
   base::DictValue options;
-  args->GetNext(&options);
+  if (!ReadSessionOptions(args, &options))
+    return nullptr;
   return Session::FromPath(args, path, std::move(options));
 }
 

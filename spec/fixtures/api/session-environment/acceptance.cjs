@@ -24,7 +24,8 @@ const requiredCases = [
   'environment-ua-conflict-atomic',
   'environment-devtools-lock-and-legacy-defaults',
   'environment-persistent-app-restart-without-window',
-  'environment-single-process-rejected'
+  'environment-single-process-rejected',
+  'environment-reserved-startup-arguments'
 ];
 const root = process.env.ELECTRON_TEST_USER_DATA || app.getPath('userData');
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -261,10 +262,17 @@ async function main() {
   await run(requiredCases[0], async () => {
     const invalid = [
       null,
+      () => {},
       {},
       { ...profiles.a, extra: true },
+      { ...profiles.a, extra: undefined },
+      { ...profiles.a, extra: () => {} },
+      { ...profiles.a, [Symbol('extra')]: true },
+      { ...profiles.a, locale: undefined },
       { ...profiles.a, locale: 'en_US' },
       { ...profiles.a, languages: [] },
+      { ...profiles.a, languages: Object.assign(['en-US', 'en'], { extra: true }) },
+      { ...profiles.a, languages: Object.assign(new Array(2), { 0: 'en-US' }) },
       { ...profiles.a, languages: ['en', 'EN'] },
       { ...profiles.a, languages: ['en;q=0.9'] },
       { ...profiles.a, timezoneId: 'not/a-zone' },
@@ -274,9 +282,57 @@ async function main() {
     for (const [index, environment] of invalid.entries()) {
       const name = 'invalid-' + index;
       assert.throws(() => session.fromPartition(name, { environment }), /environment/);
-      const clean = session.fromPartition(name);
-      assert.equal(clean.getEnvironment(), null);
+      const clean = session.fromPartition(name, { environment: profiles.a });
+      assert.deepEqual(clean.getEnvironment(), profiles.a);
     }
+    assert.equal(session.fromPartition('undefined-environment', { environment: undefined }).getEnvironment(), null);
+    const rawPath = path.join(root, 'invalid-raw-environment');
+    assert.throws(() => session.fromPath(rawPath, { environment: () => {} }), /environment/);
+    assert.deepEqual(session.fromPath(rawPath, { environment: profiles.a }).getEnvironment(), profiles.a);
+    const marker = new Error('environment getter must propagate');
+    assert.throws(
+      () =>
+        session.fromPartition('throwing-environment', {
+          get environment() {
+            throw marker;
+          }
+        }),
+      (error) => error === marker
+    );
+    assert.deepEqual(
+      session.fromPartition('throwing-environment', { environment: profiles.a }).getEnvironment(),
+      profiles.a
+    );
+    assert.throws(
+      () =>
+        session.fromPartition('throwing-environment-keys', {
+          environment: new Proxy(
+            {},
+            {
+              ownKeys() {
+                throw marker;
+              }
+            }
+          )
+        }),
+      (error) => error === marker
+    );
+    assert.deepEqual(
+      session.fromPartition('throwing-environment-keys', { environment: profiles.a }).getEnvironment(),
+      profiles.a
+    );
+    let reads = 0;
+    const once = session.fromPartition('environment-single-getter-read', {
+      environment: {
+        ...profiles.a,
+        get locale() {
+          reads++;
+          return profiles.a.locale;
+        }
+      }
+    });
+    assert.equal(reads, 1);
+    assert.deepEqual(once.getEnvironment(), profiles.a);
   });
   await run(requiredCases[1], async () => {
     a = session.fromPartition('environment-a', { environment: profiles.a });
@@ -415,6 +471,7 @@ async function main() {
     validate(await snapshot(wa), profiles.a);
     validate(await snapshot(wb), profiles.b);
     const gone = new Promise((resolve) => wa.webContents.once('render-process-gone', resolve));
+    preloads.delete(wa.webContents.id);
     wa.webContents.forcefullyCrashRenderer();
     await gone;
     await wa.loadURL(origin + '/restarted');
@@ -474,6 +531,44 @@ async function main() {
   });
   await run(requiredCases[15], async () => {
     await child('single-process');
+  });
+  await run(requiredCases[16], async () => {
+    const additionalArguments = ['--ordinary-argument=preserved'];
+    for (const prefix of ['--', '-', '/']) {
+      for (const [field, value] of [
+        ['locale', 'fr-FR'],
+        ['languages', 'fr-FR,fr'],
+        ['timezone', 'not/a-zone']
+      ]) {
+        additionalArguments.push(prefix + 'electron-session-environment-' + field + '=' + value);
+        additionalArguments.push(prefix + ('electron-session-environment-' + field).toUpperCase() + '=' + value);
+      }
+    }
+    const baseline = createWindow(session.fromPartition('arguments-baseline'));
+    await baseline.loadURL(origin);
+    const defaults = await snapshot(baseline);
+    const unconfigured = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        session: session.fromPartition('arguments-unconfigured'),
+        sandbox: true,
+        additionalArguments
+      }
+    });
+    const configured = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        session: a,
+        sandbox: true,
+        additionalArguments
+      }
+    });
+    await Promise.all([unconfigured.loadURL(origin), configured.loadURL(origin)]);
+    assert.deepEqual(await snapshot(unconfigured), defaults);
+    validate(await snapshot(configured), profiles.a);
+    baseline.destroy();
+    unconfigured.destroy();
+    configured.destroy();
   });
   assert.deepEqual(
     cases.map((value) => value.name),

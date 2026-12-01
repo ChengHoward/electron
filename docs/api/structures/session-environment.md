@@ -9,8 +9,11 @@
   zone of `Intl.DateTimeFormat`. Electron returns the canonical ID; UTC aliases
   are returned as `UTC`.
 
-All three fields are required. Unknown fields, malformed tags, duplicate
-languages and invalid time zones throw before the Session is created. Locale
+All three fields are required as own properties. The `environment` option must
+also be an own property; `undefined` is equivalent to omitting it. Extra fields,
+including Symbol and non-enumerable fields, are rejected. `languages` must be
+a dense array without extra properties. Malformed tags, duplicate languages
+and invalid time zones throw before the Session is created. Locale
 and language preferences are explicit independent settings; Electron does not
 derive them or the time zone from a proxy address.
 

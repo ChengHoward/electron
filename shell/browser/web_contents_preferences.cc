@@ -12,6 +12,7 @@
 
 #include "base/command_line.h"
 #include "base/containers/fixed_flat_map.h"
+#include "base/strings/string_util.h"
 #include "cc/base/switches.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -27,6 +28,7 @@
 #include "shell/common/gin_helper/dictionary.h"
 #include "shell/common/options_switches.h"
 #include "shell/common/process_util.h"
+#include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom.h"
 #include "third_party/blink/public/mojom/webpreferences/web_preferences.mojom.h"
@@ -76,6 +78,19 @@ struct Converter<blink::mojom::V8CacheOptions> {
 namespace electron {
 
 namespace {
+bool IsReservedSessionEnvironmentArgument(std::string_view argument) {
+  if (argument.empty() || (argument.front() != '-' && argument.front() != '/'))
+    return false;
+  argument.remove_prefix(argument.starts_with("--") ? 2 : 1);
+  argument = argument.substr(0, argument.find('='));
+  return base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionEnvironmentLocale) ||
+         base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionEnvironmentLanguages) ||
+         base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionEnvironmentTimezone);
+}
+
 std::vector<WebContentsPreferences*>& Instances() {
   static base::NoDestructor<std::vector<WebContentsPreferences*>> g_instances;
   return *g_instances;
@@ -146,7 +161,9 @@ void RendererProcessPreferences::AppendCommandLineSwitches(
 #endif
 
   for (const auto& arg : custom_args)
-    if (!arg.empty())
+    // AppendArg is reparsed by the child after embedder switches. These private
+    // fields belong only to its BrowserContext, including when unconfigured.
+    if (!arg.empty() && !IsReservedSessionEnvironmentArgument(arg))
       command_line->AppendArg(arg);
 
   if (enable_blink_features)
