@@ -1089,6 +1089,14 @@ void Session::SetUserAgent(const std::string& user_agent,
     return;
   }
 
+  if (const auto& environment = browser_context_->environment();
+      environment && options.accept_language &&
+      !MatchesSessionLanguages(*environment, *options.accept_language)) {
+    args->ThrowTypeError(
+        "acceptLanguage conflicts with frozen Session environment");
+    return;
+  }
+
   browser_context_->SetUserAgent(user_agent);
   browser_context_->SetNavigatorPlatformOverride(options.platform);
   browser_context_->SetHideChrome(options.hide_chrome);
@@ -1123,6 +1131,11 @@ void Session::SetUserAgent(const std::string& user_agent,
 
 std::string Session::GetUserAgent() {
   return browser_context_->GetUserAgent();
+}
+
+base::Value Session::GetEnvironment() const {
+  const auto& environment = browser_context_->environment();
+  return environment ? base::Value(environment->ToValue()) : base::Value();
 }
 
 void Session::SetSSLConfig(network::mojom::SSLConfigPtr config) {
@@ -1857,23 +1870,28 @@ Session* Session::FromPartition(v8::Isolate* isolate,
                                 const std::string& partition,
                                 base::DictValue options) {
   ElectronBrowserContext* browser_context;
+  std::string error;
   if (partition.empty()) {
-    browser_context =
-        ElectronBrowserContext::GetDefaultBrowserContext(std::move(options));
+    browser_context = ElectronBrowserContext::GetDefaultBrowserContext(
+        std::move(options), &error);
   } else if (partition.starts_with(kPersistPrefix)) {
     std::string name = partition.substr(8);
     browser_context =
-        ElectronBrowserContext::From(name, false, std::move(options));
+        ElectronBrowserContext::From(name, false, std::move(options), &error);
   } else {
-    browser_context =
-        ElectronBrowserContext::From(partition, true, std::move(options));
+    browser_context = ElectronBrowserContext::From(partition, true,
+                                                   std::move(options), &error);
+  }
+  if (!browser_context) {
+    gin_helper::ErrorThrower(isolate).ThrowTypeError(error);
+    return nullptr;
   }
   const bool creating = !FromBrowserContext(browser_context);
   Session* session = FromOrCreate(isolate, browser_context);
   // One renderer started ahead of the first window; the first sandboxed
   // WebContents takes it (ElectronBrowserClient::ShouldUseSpareRenderProcess-
   // Host), anything else lets content discard it.
-  if (creating && partition.empty()) {
+  if (creating && partition.empty() && !browser_context->environment()) {
     content::SpareRenderProcessHostManager::Get().WarmupSpare(browser_context);
   }
   return session;
@@ -1894,7 +1912,13 @@ Session* Session::FromPath(gin::Arguments* args,
     return nullptr;
   }
 
-  browser_context = ElectronBrowserContext::FromPath(path, std::move(options));
+  std::string error;
+  browser_context =
+      ElectronBrowserContext::FromPath(path, std::move(options), &error);
+  if (!browser_context) {
+    args->ThrowTypeError(error);
+    return nullptr;
+  }
 
   return FromOrCreate(args->isolate(), browser_context);
 }
@@ -1940,6 +1964,7 @@ void Session::FillObjectTemplate(v8::Isolate* isolate,
           "allowNTLMCredentialsForDomains")
       .SetMethod<&Session::IsPersistent>("isPersistent")
       .SetMethod<&Session::SetUserAgent>("setUserAgent")
+      .SetMethod<&Session::GetEnvironment>("getEnvironment")
       .SetMethod<&Session::GetUserAgent>("getUserAgent")
       .SetMethod<&Session::SetSSLConfig>("setSSLConfig")
       .SetMethod<&Session::GetBlobData>("getBlobData")

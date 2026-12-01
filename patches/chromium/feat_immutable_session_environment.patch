@@ -1,0 +1,234 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Electron contributors <electron@github.com>
+Date: Tue, 1 Dec 2026 16:00:00 +0800
+Subject: feat: immutable BrowserContext runtime environment
+
+Electron validates a complete environment before creating its BrowserContext,
+which Chromium uses as a renderer-process reuse boundary. Apply locale in the
+already-authorized RendererMain ICU setter, and a persistent time zone at Blink
+core initialization, including worker-only renderers. Refuse CDP environment
+mutations before changing either browser network or renderer state.
+
+This Electron-specific embedder policy is not intended for upstreaming.
+
+diff --git a/third_party/blink/public/common/switches.h b/third_party/blink/public/common/switches.h
+--- a/third_party/blink/public/common/switches.h
++++ b/third_party/blink/public/common/switches.h
+@@ -58,6 +58,11 @@
+ BLINK_COMMON_EXPORT extern const char kCSSCustomStateDeprecatedSyntaxEnabled[];
+ BLINK_COMMON_EXPORT extern const char kMinHeightForGpuRasterTile[];
+ BLINK_COMMON_EXPORT extern const char kNetworkQuietTimeout[];
++// Immutable Electron BrowserContext environment. Only the browser embedder
++// supplies these to a renderer owned by that BrowserContext.
++BLINK_COMMON_EXPORT extern const char kSessionEnvironmentLocale[];
++BLINK_COMMON_EXPORT extern const char kSessionEnvironmentLanguages[];
++BLINK_COMMON_EXPORT extern const char kSessionEnvironmentTimezone[];
+ BLINK_COMMON_EXPORT extern const char kShowContentfulPaintRects[];
+ BLINK_COMMON_EXPORT extern const char kShowLayoutShiftRegions[];
+ BLINK_COMMON_EXPORT extern const char kShowPaintRects[];
+diff --git a/third_party/blink/common/switches.cc b/third_party/blink/common/switches.cc
+--- a/third_party/blink/common/switches.cc
++++ b/third_party/blink/common/switches.cc
+@@ -6,6 +6,14 @@
+ 
+ namespace blink {
+ namespace switches {
++
++// Renderer-local immutable Session defaults, applied after any Linux zygote
++// fork. These do not change browser-process ICU or the host configuration.
++const char kSessionEnvironmentLocale[] = "electron-session-environment-locale";
++const char kSessionEnvironmentLanguages[] =
++    "electron-session-environment-languages";
++const char kSessionEnvironmentTimezone[] =
++    "electron-session-environment-timezone";
+ 
+ // Allows processing of input before a frame has been committed.
+ // TODO(crbug.com/987626): Used by headless. Look for a way not
+diff --git a/third_party/blink/renderer/core/timezone/timezone_controller.cc b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+--- a/third_party/blink/renderer/core/timezone/timezone_controller.cc
++++ b/third_party/blink/renderer/core/timezone/timezone_controller.cc
+@@ -106,6 +106,21 @@
+ 
+ // static
+ void TimeZoneController::Init() {
++  const auto* command_line = base::CommandLine::ForCurrentProcess();
++  if (command_line->HasSwitch(switches::kSessionEnvironmentTimezone)) {
++    // The BrowserContext configuration is immutable and Chromium never shares
++    // a renderer between BrowserContexts. Install before creating the main
++    // isolate; future frame and worker isolates inherit this ICU default.
++    static base::NoDestructor<std::unique_ptr<TimeZoneOverride>>
++        session_override;
++    CHECK(!*session_override);
++    auto result =
++        SetTimeZoneOverride(String::FromUtf8(command_line->GetSwitchValueASCII(
++            switches::kSessionEnvironmentTimezone)));
++    CHECK(result.status == TimeZoneOverrideStatus::kSuccess);
++    CHECK(result.handle);
++    *session_override = std::move(result.handle);
++  }
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           blink::switches::kTopChromeWebUI) &&
+       base::FeatureList::IsEnabled(features::kWebUIBypassMojoConnections)) {
+diff --git a/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc b/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
+--- a/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
++++ b/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
+@@ -6,10 +6,12 @@
+ 
+ #include <cmath>
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "third_party/blink/public/common/buildflags.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/loader/network_utils.h"
++#include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/web_theme_engine.h"
+@@ -940,6 +942,12 @@
+     std::optional<String> platform,
+     std::unique_ptr<protocol::Emulation::UserAgentMetadata>
+         ua_metadata_override) {
++  if (accept_language.has_value() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kSessionEnvironmentLanguages)) {
++    return protocol::Response::ServerError(
++        "Accept-Language is locked by the Session environment");
++  }
+   if (!user_agent.empty() || accept_language.has_value() ||
+       platform.has_value()) {
+     InnerEnable();
+@@ -1049,6 +1057,11 @@
+ 
+ protocol::Response InspectorEmulationAgent::setLocaleOverride(
+     std::optional<String> maybe_locale) {
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kSessionEnvironmentLocale)) {
++    return protocol::Response::ServerError(
++        "Locale is locked by the Session environment");
++  }
+   if (!IsTrustedClient()) {
+     return protocol::Response::ServerError(
+         "Locale override is only available to trusted clients");
+@@ -1064,6 +1077,11 @@
+ 
+ protocol::Response InspectorEmulationAgent::setTimezoneOverride(
+     const String& timezone_id) {
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kSessionEnvironmentTimezone)) {
++    return protocol::Response::ServerError(
++        "Time zone is locked by the Session environment");
++  }
+   if (!IsTrustedClient()) {
+     return protocol::Response::ServerError(
+         "Timezone override is only available to trusted clients");
+diff --git a/content/public/browser/content_browser_client.h b/content/public/browser/content_browser_client.h
+--- a/content/public/browser/content_browser_client.h
++++ b/content/public/browser/content_browser_client.h
+@@ -938,6 +938,10 @@
+   // (Not called GetAcceptLanguages so it doesn't clash with win32).
+   virtual std::string GetAcceptLangs(BrowserContext* context);
+ 
++  // Whether the embedder has frozen the context's runtime environment. CDP
++  // must reject language overrides before mutating browser network state.
++  virtual bool IsBrowserContextEnvironmentLocked(BrowserContext* context);
++
+   // Returns the default favicon.
+   virtual gfx::ImageSkia GetDefaultFavicon();
+ 
+diff --git a/content/public/browser/content_browser_client.cc b/content/public/browser/content_browser_client.cc
+--- a/content/public/browser/content_browser_client.cc
++++ b/content/public/browser/content_browser_client.cc
+@@ -483,6 +483,11 @@
+   return std::string();
+ }
+ 
++bool ContentBrowserClient::IsBrowserContextEnvironmentLocked(
++    BrowserContext* context) {
++  return false;
++}
++
+ gfx::ImageSkia ContentBrowserClient::GetDefaultFavicon() {
+   return gfx::ImageSkia();
+ }
+diff --git a/content/browser/devtools/protocol/emulation_handler.h b/content/browser/devtools/protocol/emulation_handler.h
+--- a/content/browser/devtools/protocol/emulation_handler.h
++++ b/content/browser/devtools/protocol/emulation_handler.h
+@@ -231,6 +231,7 @@
+ 
+   raw_ptr<DevToolsAgentHostClient> client_;
+   raw_ptr<RenderFrameHostImpl> host_;
++  int environment_process_host_id_ = -1;
+ 
+   std::unique_ptr<Emulation::Frontend> frontend_;
+ 
+diff --git a/content/browser/devtools/protocol/emulation_handler.cc b/content/browser/devtools/protocol/emulation_handler.cc
+--- a/content/browser/devtools/protocol/emulation_handler.cc
++++ b/content/browser/devtools/protocol/emulation_handler.cc
+@@ -30,7 +30,9 @@
+ #include "content/browser/renderer_host/render_widget_host_impl.h"
+ #include "content/browser/screen_orientation/screen_orientation_provider.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
++#include "content/public/browser/content_browser_client.h"
+ #include "content/public/browser/devtools_agent_host_client.h"
++#include "content/public/browser/render_process_host.h"
+ #include "content/public/common/content_client.h"
+ #include "content/public/common/url_constants.h"
+ #include "net/http/http_util.h"
+@@ -145,6 +147,7 @@
+ 
+ void EmulationHandler::SetRenderer(int process_host_id,
+                                    RenderFrameHostImpl* frame_host) {
++  environment_process_host_id_ = process_host_id;
+   if (host_ == frame_host)
+     return;
+   RenderWidgetHostImpl* old_render_widget_host =
+@@ -928,6 +931,13 @@
+     std::optional<std::string> accept_language,
+     std::optional<std::string> platform,
+     std::unique_ptr<Emulation::UserAgentMetadata> ua_metadata_override) {
++  auto* process = RenderProcessHost::FromID(environment_process_host_id_);
++  if (accept_language.has_value() && process &&
++      GetContentClient()->browser()->IsBrowserContextEnvironmentLocked(
++          process->GetBrowserContext())) {
++    return Response::ServerError(
++        "Accept-Language is locked by the Session environment");
++  }
+   if (!user_agent.empty() && !net::HttpUtil::IsValidHeaderValue(user_agent))
+     return Response::InvalidParams("Invalid characters found in userAgent");
+   std::string accept_lang = accept_language.value_or(std::string());
+diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.cc
+--- a/content/renderer/renderer_main.cc
++++ b/content/renderer/renderer_main.cc
+@@ -58,6 +58,7 @@
+ #include "services/tracing/public/cpp/trace_startup.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/scheduler/web_thread_scheduler.h"
+ #include "third_party/skia/include/core/SkFontMgr.h"
+@@ -155,6 +156,23 @@
+       base::CurrentProcessType::PROCESS_RENDERER);
+ 
+   const base::CommandLine& command_line = *parameters.command_line;
++
++  if (command_line.HasSwitch(blink::switches::kSessionEnvironmentLocale)) {
++    // The embedder supplied an immutable BrowserContext environment. Apply
++    // after the Linux zygote fork, before Blink caches platform language or
++    // creates the main V8 isolate. This function is an authorized ICU setter.
++    CHECK(!command_line.HasSwitch(switches::kSingleProcess));
++    auto locale =
++        base::i18n::GetLanguageTagFromString(command_line.GetSwitchValueASCII(
++            blink::switches::kSessionEnvironmentLocale));
++    CHECK(locale);
++    base::i18n::SetDefaultIcuLocale(base::i18n::DefaultIcuLocaleSetterKey(),
++                                    *locale);
++    auto* renderer_command_line = base::CommandLine::ForCurrentProcess();
++    renderer_command_line->RemoveSwitch(switches::kLang);
++    renderer_command_line->AppendSwitchASCII(switches::kLang,
++                                             locale->tag_string());
++  }
+ 
+ #if BUILDFLAG(IS_MAC)
+   base::apple::ScopedNSAutoreleasePool* pool = parameters.autorelease_pool;

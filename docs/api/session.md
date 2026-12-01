@@ -27,8 +27,11 @@ The `session` module has the following methods:
 
 * `partition` string
 * `options` Object (optional)
-  * `cache` boolean - Whether to enable cache. Default is `true` unless the
+  * `cache` boolean (optional) - Whether to enable cache. Default is `true` unless the
     [`--disable-http-cache` switch](command-line-switches.md#--disable-http-cache) is used.
+  * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
+    Immutable runtime environment. Must be supplied on the first creation of the
+    Session; all three environment fields are required.
 
 Returns `Session` - A session instance from `partition` string. When there is an existing
 `Session` with the same `partition`, it will be returned; otherwise a new
@@ -43,12 +46,20 @@ To create a `Session` with `options`, you have to ensure the `Session` with the
 `partition` has never been used before. There is no way to change the `options`
 of an existing `Session` object.
 
+An existing Session can be retrieved with no `environment` or with the same
+normalized environment. A different environment, or adding an environment to
+an existing unconfigured Session, throws. Environment validation occurs before
+creating the Session or starting any renderer or service worker.
+
 ### `session.fromPath(path[, options])`
 
 * `path` string
 * `options` Object (optional)
-  * `cache` boolean - Whether to enable cache. Default is `true` unless the
+  * `cache` boolean (optional) - Whether to enable cache. Default is `true` unless the
     [`--disable-http-cache` switch](command-line-switches.md#--disable-http-cache) is used.
+  * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
+    Immutable runtime environment with the same creation and reuse rules as
+    `session.fromPartition`.
 
 Returns `Session` - A session instance from the absolute path as specified by the `path`
 string. When there is an existing `Session` with the same absolute path, it
@@ -1597,6 +1608,25 @@ will be temporary.
 #### `ses.getUserAgent()`
 
 Returns `string` - The user agent for this session.
+
+#### `ses.getEnvironment()`
+
+Returns `SessionEnvironment | null` - A new [SessionEnvironment](structures/session-environment.md)
+snapshot, or `null` when this Session uses native defaults. Modifying this object
+or its `languages` array does not change the Session.
+
+```js
+const { session } = require('electron')
+
+const ses = session.fromPartition('environment-example', {
+  environment: {
+    locale: 'en-US',
+    languages: ['en-US', 'en'],
+    timezoneId: 'America/New_York'
+  }
+})
+console.log(ses.getEnvironment())
+```
 
 #### `ses.setSSLConfig(config)`
 

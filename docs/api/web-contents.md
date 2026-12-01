@@ -486,14 +486,19 @@ win.webContents.on('will-prevent-unload', (event) => {
 
 Returns:
 
-* `event` Event
-  * `preventDefault()` - Suppress the native dialog and require `respond()`.
-  * `respond(response)` Function
+* `event` Event\<\>
+  * `respond` Function - Respond to this dialog once.
     * `response` [JsDialogResponse](structures/js-dialog-response.md)
 * `details` [JsDialogDetails](structures/js-dialog-details.md)
 
 **(Unofficial / cloudbypass)** Emitted when a page calls `alert` / `confirm` / `prompt`,
 after any [`setJsDialogHandler`](#contentssetjsdialoghandlerhandler) returned `null`/`undefined`.
+
+Call `event.preventDefault()` synchronously in the listener to suppress the native
+dialog, then call `event.respond()` with a valid response. Only the first response
+is used. An invalid response does not finish the dialog; the configured
+[`setJsDialogTimeout`](#contentssetjsdialogtimeoutms) still applies. Without
+`preventDefault()`, the native fallback continues after the listener returns.
 
 ```js
 win.webContents.on('js-dialog', (event, details) => {
@@ -1587,12 +1592,18 @@ mainWindow.webContents.setWindowOpenHandler((details) => {
   * `details` [JsDialogDetails](structures/js-dialog-details.md)
 
 **(Unofficial / cloudbypass)** Intercepts page `window.alert` / `confirm` / `prompt` in the
-main process without injecting into the page or attaching a debugger.
+main process without injecting into the page or attaching a debugger. The handler
+is synchronous; its returned Promise is not awaited. Use the `js-dialog` event
+with `preventDefault()` and `respond()` for asynchronous handling.
 
 * Return a [`JsDialogResponse`](structures/js-dialog-response.md) to handle immediately (no native dialog).
 * Return `null` / `undefined` to fall through to the [`js-dialog`](#event-js-dialog) event,
   then the stock native message box.
 * Pass `null` as `handler` to clear.
+
+A thrown exception or a return value without a boolean `accept` also falls
+through to the event and native fallback. The native fallback dismisses `prompt`
+without showing a prompt UI.
 
 ```js
 win.webContents.setJsDialogHandler((details) => {
@@ -1615,6 +1626,10 @@ win.webContents.setJsDialogHandler((details) => {
 * `ms` Integer - Milliseconds to wait after `js-dialog` `preventDefault()` if
   `respond()` is never called. Default `5000`. Use `0` to wait indefinitely
   (not recommended — can stall the renderer).
+
+Finite values are rounded down and clamped to `0`; non-finite values restore the
+`5000` millisecond default. When the timeout expires, the dialog is accepted,
+including a prompt with its default text. It is not a dismiss-on-timeout policy.
 
 #### `contents.setAudioMuted(muted)`
 
@@ -2296,6 +2311,11 @@ skipped or truncated frames are recorded explicitly: inspect `complete`,
 Password values are redacted. Layout visibility does not prove that another
 surface does not cover an element.
 
+Each returned `AgentTarget` includes the WebContents, renderer process, frame
+routing, document and backend-node identities. Treat it as an opaque reference
+from this snapshot or `querySelectorAcrossDocuments`; resolve it again after
+navigation. These identities are validated at dispatch time, not by TypeScript.
+
 #### `contents.findAgentElements(query[, options])`
 
 * `query` AgentFindQuery - Optional selector, role, name, text, label and state filters.
@@ -2336,6 +2356,10 @@ desktop virtual-cursor or persistent-input configuration APIs.
 Returns `Promise<AgentDispatchResult>` - Reports native dispatch or the failure stage; dispatch does not prove a page action succeeded.
 
 Uses Chromium input routing without debugger attachment or operating-system activation. Mouse types, button fields, modifiers, wheel deltas and pen properties retain their existing event meanings. `timestamp`, when supplied, is seconds since Unix epoch and does not schedule delivery.
+
+Invalid event shapes reject the Promise. A resolved result can still have
+`status: 'failed'`; inspect its `stage`, `reason` and `deliveryWarning` rather than
+treating Promise fulfillment as proof of input delivery or a completed page action.
 
 ```js @ts-type={win:Electron.BrowserWindow}
 await win.webContents.dispatchMouseEvent({
@@ -2435,6 +2459,32 @@ foundation edition. It resolves after native press/release dispatch and rejects
 when target resolution or dispatch fails. Its omitted `modifiers` value remains
 `0`. Prefer `clickElement({ selector, ...options })` for detailed dispatch results.
 
+#### `contents.setFileInputFiles(target, files[, options])`
+
+* `target` string | [FileInputTarget](structures/file-input-target.md) - A nonempty selector or a main-frame node reference.
+* `files` string[] - Absolute file paths without parent-directory references. An empty array leaves the selection unchanged.
+* `options` [FileInputOptions](structures/file-input-options.md) (optional)
+
+Returns `Promise<void>` - Resolves after the renderer accepts the file selection,
+or rejects for an invalid target or non-absolute paths or paths with parent
+references. It does not verify file readability or wait for directory enumeration
+to complete.
+
+Sets files on a file input in the current live main-frame document without
+attaching the debugger. Author closed shadow roots can be searched when `pierce`
+is enabled (the default). An input without `multiple` uses only the first file.
+This method does not traverse child frames or interpret the frame and document
+identity fields of an `AgentTarget`. Do not pass targets from child frames.
+A `backendNodeId` is not a document-checked target; resolve it again after
+navigation. Calling this method grants the target renderer read access to the
+supplied files, as a normal file chooser would. Keep this API in trusted main
+process code.
+
+```js @ts-type={win:Electron.BrowserWindow}
+await win.webContents.setFileInputFiles('input[type="file"]', ['/absolute/path/report.txt'])
+await win.webContents.setFileInputFiles({ selector: '#upload', pierce: true }, ['/absolute/path/report.txt'])
+```
+
 #### `contents.dispatchKeyEvent(keyEvent)`
 
 * `keyEvent` Object - Compatible with CDP `Input.dispatchKeyEvent`
@@ -2452,6 +2502,7 @@ when target resolution or dispatch fails. Its omitted `modifiers` value remains
   * `isSystemKey` boolean (optional)
   * `location` Integer (optional) - 1=Left, 2=Right
   * `commands` string[] (optional) - Editing commands (e.g. `selectAll`)
+  * `target` AgentTarget (optional) - A document-checked element reference from the current WebContents.
 
 Returns `Promise<AgentDispatchResult>` - Reports dispatch to the current virtual focused render widget or failure. An optional `target` selects a page element without activating the system window.
 

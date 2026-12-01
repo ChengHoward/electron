@@ -143,6 +143,7 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
+#include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/mojom/badging/badging.mojom.h"
@@ -549,6 +550,11 @@ void ElectronBrowserClient::OverrideWebPreferences(
   if (auto* web_preferences = WebContentsPreferences::From(web_contents)) {
     web_preferences->OverrideWebkitPrefs(prefs, renderer_prefs);
   }
+  auto* context =
+      static_cast<ElectronBrowserContext*>(web_contents->GetBrowserContext());
+  if (context->environment())
+    renderer_prefs->accept_languages =
+        context->environment()->AcceptLanguages();
 }
 
 bool ElectronBrowserClient::WebPreferencesNeedUpdateForColorRelatedStateChanges(
@@ -708,6 +714,23 @@ void ElectronBrowserClient::AppendExtraCommandLineSwitches(
     content::ChildProcessId unsafe_process_id =
         content::ChildProcessId::FromUnsafeValue(process_id);
     auto* render_process_host = content::RenderProcessHost::FromID(process_id);
+    // Worker-only renderers have no WebContents. The BrowserContext is the
+    // process ownership boundary for both frames and all worker types.
+    if (render_process_host) {
+      auto* context = static_cast<ElectronBrowserContext*>(
+          render_process_host->GetBrowserContext());
+      if (const auto& environment = context->environment()) {
+        CHECK(!content::RenderProcessHost::run_renderer_in_process());
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionEnvironmentLocale, environment->locale);
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionEnvironmentLanguages,
+            environment->AcceptLanguages());
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionEnvironmentTimezone,
+            environment->timezone_id);
+      }
+    }
     content::WebContents* web_contents =
         GetWebContentsFromProcessID(unsafe_process_id);
     if (web_contents) {
@@ -2050,12 +2073,46 @@ base::i18n::LanguageTag ElectronBrowserClient::GetApplicationLocale() {
       ContentBrowserClient::GetApplicationLocale());
 }
 
+std::string ElectronBrowserClient::GetAcceptLangs(
+    content::BrowserContext* context) {
+  auto* electron_context = static_cast<ElectronBrowserContext*>(context);
+  if (electron_context && electron_context->environment())
+    return electron_context->environment()->AcceptLanguages();
+  return ContentBrowserClient::GetAcceptLangs(context);
+}
+
+bool ElectronBrowserClient::IsBrowserContextEnvironmentLocked(
+    content::BrowserContext* context) {
+  auto* electron_context = static_cast<ElectronBrowserContext*>(context);
+  return electron_context && electron_context->environment().has_value();
+}
+
+void ElectronBrowserClient::UpdateRendererPreferencesForWorker(
+    content::BrowserContext* context,
+    blink::RendererPreferences* preferences) {
+  ContentBrowserClient::UpdateRendererPreferencesForWorker(context,
+                                                           preferences);
+  // Context can be null while a service worker is shutting down.
+  auto* electron_context = static_cast<ElectronBrowserContext*>(context);
+  if (electron_context && electron_context->environment())
+    preferences->accept_languages =
+        electron_context->environment()->AcceptLanguages();
+}
+
 bool ElectronBrowserClient::ShouldUseSpareRenderProcessHost(
     content::BrowserContext* browser_context,
     const GURL& site_url,
     std::optional<
         content::ContentBrowserClient::SpareProcessRefusedByEmbedderReason>&
         refused_reason) {
+  // A spare must not initialize ICU using an application-wide default and
+  // subsequently be adopted by a configured Session.
+  auto* context = static_cast<ElectronBrowserContext*>(browser_context);
+  if (context->environment()) {
+    refused_reason = content::ContentBrowserClient::
+        SpareProcessRefusedByEmbedderReason::DefaultDisabled;
+    return false;
+  }
   // Extension and WebUI (chrome://, devtools://) frames get renderer switches
   // and bindings of their own, whatever WebContents hosts them.
   if (

@@ -381,13 +381,19 @@ void ElectronBrowserContext::DestroyAllContexts() {
 ElectronBrowserContext::ElectronBrowserContext(
     const PartitionOrPath partition_location,
     bool in_memory,
-    base::DictValue options)
+    base::DictValue options,
+    std::optional<SessionEnvironment> environment)
     : in_memory_pref_store_(new ValueMapPrefStore),
       storage_policy_(base::MakeRefCounted<SpecialStoragePolicy>()),
       protocol_registry_(base::WrapUnique(new ProtocolRegistry(this))),
+      environment_(std::move(environment)),
       in_memory_(in_memory),
       ssl_config_(network::mojom::SSLConfig::New()) {
   // Read options.
+  // This must precede keyed-service creation: a service worker can start with
+  // no WebContents, including when reopening a persistent BrowserContext.
+  if (environment_)
+    accept_language_override_ = environment_->AcceptLanguages();
   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
   use_cache_ = !command_line->HasSwitch(switches::kDisableHttpCache);
   if (auto use_cache_opt = options.FindBool("cache")) {
@@ -1318,28 +1324,52 @@ bool ElectronBrowserContext::CheckDevicePermission(
 ElectronBrowserContext* ElectronBrowserContext::From(
     const std::string& partition,
     bool in_memory,
-    base::DictValue options) {
+    base::DictValue options,
+    std::string* error) {
+  std::string local_error;
+  if (!error)
+    error = &local_error;
+  std::optional<SessionEnvironment> environment;
+  if (!ParseSessionEnvironment(options, &environment, error))
+    return nullptr;
   auto& context = ContextMap()[PartitionKey(partition, in_memory)];
+  if (context && environment && context->environment_ != environment) {
+    *error = "Session environment is frozen; use a new partition";
+    return nullptr;
+  }
   if (!context) {
     context.reset(new ElectronBrowserContext{std::cref(partition), in_memory,
-                                             std::move(options)});
+                                             std::move(options),
+                                             std::move(environment)});
   }
   return context.get();
 }
 
 // static
 ElectronBrowserContext* ElectronBrowserContext::GetDefaultBrowserContext(
-    base::DictValue options) {
-  return ElectronBrowserContext::From("", false, std::move(options));
+    base::DictValue options,
+    std::string* error) {
+  return ElectronBrowserContext::From("", false, std::move(options), error);
 }
 
 ElectronBrowserContext* ElectronBrowserContext::FromPath(
     const base::FilePath& path,
-    base::DictValue options) {
+    base::DictValue options,
+    std::string* error) {
+  std::string local_error;
+  if (!error)
+    error = &local_error;
+  std::optional<SessionEnvironment> environment;
+  if (!ParseSessionEnvironment(options, &environment, error))
+    return nullptr;
   auto& context = ContextMap()[PartitionKey(path)];
+  if (context && environment && context->environment_ != environment) {
+    *error = "Session environment is frozen; use a new path";
+    return nullptr;
+  }
   if (!context) {
-    context.reset(
-        new ElectronBrowserContext{std::cref(path), false, std::move(options)});
+    context.reset(new ElectronBrowserContext{
+        std::cref(path), false, std::move(options), std::move(environment)});
   }
   return context.get();
 }

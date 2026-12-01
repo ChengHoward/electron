@@ -673,6 +673,7 @@ source_set("electron_lib") {
     # stub. Lets the browser process boot Node from a snapshot.
     "//third_party/electron_node:node_snapshot",
     "//third_party/highway:libhwy",
+    "//third_party/icu",
     "//third_party/inspector_protocol:crdtp",
     "//third_party/leveldatabase",
     "//third_party/libyuv",

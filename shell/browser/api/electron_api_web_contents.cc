@@ -4728,6 +4728,15 @@ void WebContents::SetUserAgent(const std::string& user_agent,
       options.accept_language = std::move(accept_language);
   }
 
+  if (const auto& environment = GetBrowserContext()->environment();
+      environment && options.accept_language &&
+      !MatchesSessionLanguages(*environment, *options.accept_language)) {
+    if (args)
+      args->ThrowTypeError(
+          "acceptLanguage conflicts with frozen Session environment");
+    return;
+  }
+
   blink::UserAgentOverride ua_override;
   ua_override.ua_string_override = user_agent;
   if (!user_agent.empty()) {

@@ -85,6 +85,12 @@ class ElectronBrowserClient : public content::ContentBrowserClient,
 
   // content::ContentBrowserClient:
   base::i18n::LanguageTag GetApplicationLocale() override;
+  std::string GetAcceptLangs(content::BrowserContext* context) override;
+  bool IsBrowserContextEnvironmentLocked(
+      content::BrowserContext* context) override;
+  void UpdateRendererPreferencesForWorker(
+      content::BrowserContext* context,
+      blink::RendererPreferences* preferences) override;
   bool* spare_renderer_compatible() { return &spare_renderer_compatible_; }
 
   // Ids handed out as webRequest details.id, shared by every proxy and gate.

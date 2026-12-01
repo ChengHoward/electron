@@ -21,6 +21,7 @@
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "services/network/public/mojom/ssl_config.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "shell/browser/session_environment.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 
@@ -74,20 +75,23 @@ class ElectronBrowserContext : public content::BrowserContext {
 
   // Get or create the default BrowserContext.
   static ElectronBrowserContext* GetDefaultBrowserContext(
-      base::DictValue options = {});
+      base::DictValue options = {},
+      std::string* error = nullptr);
 
   // Get or create the BrowserContext according to its |partition| and
   // |in_memory|. The |options| will be passed to constructor when there is no
   // existing BrowserContext.
   static ElectronBrowserContext* From(const std::string& partition,
                                       bool in_memory,
-                                      base::DictValue options = {});
+                                      base::DictValue options = {},
+                                      std::string* error = nullptr);
 
   // Get or create the BrowserContext using the |path|.
   // The |options| will be passed to constructor when there is no
   // existing BrowserContext.
   static ElectronBrowserContext* FromPath(const base::FilePath& path,
-                                          base::DictValue options = {});
+                                          base::DictValue options = {},
+                                          std::string* error = nullptr);
 
   static void DestroyAllContexts();
 
@@ -108,6 +112,9 @@ class ElectronBrowserContext : public content::BrowserContext {
       const;
   void SetAcceptLanguageOverride(const std::string& accept_language);
   std::string GetAcceptLanguageOverride() const;
+  const std::optional<SessionEnvironment>& environment() const {
+    return environment_;
+  }
   bool can_use_http_cache() const { return use_cache_; }
   int max_cache_size() const { return max_cache_size_; }
   ResolveProxyHelper* GetResolveProxyHelper();
@@ -213,7 +220,8 @@ class ElectronBrowserContext : public content::BrowserContext {
 
   ElectronBrowserContext(const PartitionOrPath partition_location,
                          bool in_memory,
-                         base::DictValue options);
+                         base::DictValue options,
+                         std::optional<SessionEnvironment> environment);
 
   ElectronBrowserContext(base::FilePath partition, base::DictValue options);
 
@@ -248,6 +256,7 @@ class ElectronBrowserContext : public content::BrowserContext {
       client_hints_controller_delegate_;
 
   std::optional<std::string> user_agent_;
+  const std::optional<SessionEnvironment> environment_;
   std::string navigator_platform_override_;
   bool hide_chrome_ = false;
   bool user_agent_metadata_disabled_ = false;

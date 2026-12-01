@@ -69,7 +69,11 @@ void NetworkContextService::ConfigureNetworkContextParams(
 
   network_context_params->accept_language =
       net::HttpUtil::GenerateAcceptLanguageHeader(
-          ElectronBrowserClient::Get()->GetApplicationLocale().tag_string());
+          browser_context_->environment()
+              ? browser_context_->environment()->AcceptLanguages()
+              : std::string(ElectronBrowserClient::Get()
+                                ->GetApplicationLocale()
+                                .tag_string()));
 
   // Enable the HTTP cache.
   network_context_params->http_cache_enabled =

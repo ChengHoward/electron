@@ -28,6 +28,9 @@ Edition 为 `cloudbypass`，预留发行号 `46.0.0-cloudbypass.1`。本轮仅�
 开发与验证入口见 [46 维护指南](./定制开发编译与更新.md)。
 下方历史 API 说明中的旧版本和测试记录只描述当时状态。
 
+本工作树的 C17 公开契约补齐面向 `46.0.0-cloudbypass.2` 及后续版本。
+既有 `.1` 二进制、生成类型和验收清单保持冻结；下方契约说明不构成对这些历史产物的更新。
+
 ## 1. 概述
 
 本 fork 在上游 Electron 之上增强以下能力，目标是**在不依赖 `webContents.debugger` 的前提下，贴近 Chrome DevTools Protocol（CDP）的实用行为**，并补充指纹 / 网络相关能力：
@@ -269,7 +272,8 @@ await win.webContents.dispatchTouchEvent({
 - **作用**：为 `true` 时，网页主世界不暴露 `window.chrome`（`typeof chrome === 'undefined'`）
 - **不影响**：扩展页、content script 等仍需要 `chrome.*` 的上下文
 - **运行时**：可再次 `setUserAgent` 切换（经 `RendererPreferences` + `SyncRendererPrefs`）
-- **与真 Chrome**：本版仅隐藏，不伪造 `chrome.app` / `csi` / `loadTimes`
+- **默认页面表面**：`hideChrome: false` 时，普通网页主世界安装 Chromium 的 `chrome.csi` / `chrome.loadTimes`，以及 `chrome.app` 兼容表面；`isInstalled` / `getIsInstalled()` 为 `false`，`getDetails()` 为 `null`，`runningState()` 为 `cannot_run`，`installState(cb)` 异步返回 `not_installed`。已有对象型 `chrome.app` 不被替换。
+- **导出边界**：这是网页主世界对象，不是 Electron 的 `chrome` 模块导出，也不提供扩展或 Chrome 应用安装能力。公开类型只声明 `hideChrome` 配置，不额外声明全局 `window.chrome`。参数与返回值以 [UserAgentOverrideOptions](../api/structures/user-agent-override-options.md) 为准。
 
 **示例**
 
