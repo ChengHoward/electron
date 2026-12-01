@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 
 const scriptIndex = process.argv.findIndex((argument) => path.resolve(argument) === __filename);
 assert.ok(scriptIndex >= 1, 'child fixture entry is present in argv');
-const [mode, origin, privateRoot, after = '0'] = process.argv.slice(scriptIndex + 1);
+const [mode, privateRoot, after = '0', origin] = process.argv.slice(scriptIndex + 1);
 app.setPath('userData', path.join(privateRoot, 'user-data'));
 app.commandLine.appendSwitch('disable-background-networking');
 if (mode === 'single-process') app.commandLine.appendSwitch('single-process');

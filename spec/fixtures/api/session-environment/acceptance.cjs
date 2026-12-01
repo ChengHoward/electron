@@ -145,7 +145,7 @@ async function child(mode, after = 0) {
   if (app.commandLine.hasSwitch('no-sandbox')) args.push('--no-sandbox');
   if (app.commandLine.hasSwitch('disable-dev-shm-usage')) args.push('--disable-dev-shm-usage');
   if (mode === 'single-process') args.push('--single-process');
-  args.push(path.join(__dirname, 'restart-child.cjs'), mode, origin, childRoot, String(after));
+  args.push(path.join(__dirname, 'restart-child.cjs'), mode, childRoot, String(after), origin);
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_TEST_USER_DATA;
@@ -174,6 +174,8 @@ async function child(mode, after = 0) {
     });
   });
   childProcesses.delete(processChild);
+  const phase = { mode, exitCode: result.code, signal: result.signal, stdout, stderr };
+  childPhases.push(phase);
   assert.equal(result.code, 0, stderr);
   assert.equal(result.signal, null);
   const lines = stdout
@@ -185,7 +187,7 @@ async function child(mode, after = 0) {
   assert.equal(value.status, 'passed');
   assert.equal(value.mode, mode);
   assert.equal(value.electron, process.versions.electron);
-  childPhases.push({ mode, exitCode: result.code, signal: result.signal, report: value });
+  phase.report = value;
   return value;
 }
 
