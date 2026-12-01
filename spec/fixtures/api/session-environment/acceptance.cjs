@@ -529,7 +529,6 @@ async function main() {
       ['Emulation.setUserAgentOverride', { userAgent: 'must-not-apply', acceptLanguage: 'fr' }]
     ])
       await assert.rejects(wa.webContents.debugger.sendCommand(command, parameters), /locked/);
-    await wa.webContents.debugger.sendCommand('Emulation.disable');
     wa.webContents.debugger.detach();
     validate(await snapshot(wa), profiles.a);
     const headers = await (await a.fetch(origin + '/echo')).json();
