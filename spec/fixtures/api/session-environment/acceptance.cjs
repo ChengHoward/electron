@@ -69,6 +69,31 @@ function validateHeaders(headers, profile) {
   assert.match(headers['accept-language'], new RegExp('^' + profile.languages[0] + ',' + profile.languages[1] + ';q='));
 }
 
+async function destroyWindowsAndWait(windows, timeoutMs = 5000) {
+  const contents = windows.map((window) => window.webContents);
+  const ids = contents.map((value) => value.id);
+  const listeners = [];
+  let timer;
+  try {
+    const done = Promise.all(contents.map((value) => {
+      if (value.isDestroyed()) return Promise.resolve();
+      return new Promise((resolve) => {
+        const listener = () => resolve();
+        listeners.push([value, listener]);
+        value.once('destroyed', listener);
+      });
+    }));
+    const expired = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('WebContents destroy timeout: ' + ids.join(','))), timeoutMs);
+    });
+    for (const window of windows) if (!window.isDestroyed()) window.destroy();
+    await Promise.race([done, expired]);
+  } finally {
+    clearTimeout(timer);
+    for (const [value, listener] of listeners) value.removeListener('destroyed', listener);
+  }
+}
+
 async function preloadSnapshot(window) {
   const deadline = Date.now() + 3000;
   while (!preloads.has(window.webContents.id) && Date.now() < deadline)
@@ -118,6 +143,7 @@ async function child(mode, after = 0) {
   fs.mkdirSync(path.join(childRoot, 'user-data'), { recursive: true });
   const args = [];
   if (app.commandLine.hasSwitch('no-sandbox')) args.push('--no-sandbox');
+  if (app.commandLine.hasSwitch('disable-dev-shm-usage')) args.push('--disable-dev-shm-usage');
   if (mode === 'single-process') args.push('--single-process');
   args.push(path.join(__dirname, 'restart-child.cjs'), mode, origin, childRoot, String(after));
   const env = { ...process.env };
@@ -447,8 +473,7 @@ async function main() {
   });
   await run(requiredCases[10], async () => {
     await Promise.all([a.serviceWorkers._stopAllWorkers(), b.serviceWorkers._stopAllWorkers()]);
-    wa.destroy();
-    wb.destroy();
+    await destroyWindowsAndWait([wa, wb]);
     assert.equal(
       webContents.getAllWebContents().filter((value) => value.session === a || value.session === b).length,
       0
@@ -527,6 +552,9 @@ async function main() {
     const after = reportCount('restart');
     const value = await child('start', after);
     assert.equal(value.windows, 0);
+    assert.equal(value.webContents, 0);
+    validate(value.workerReport.snapshot, profiles.a);
+    validateHeaders(value.workerReport.headers, profiles.a);
     assert.deepEqual(value.environment, profiles.a);
   });
   await run(requiredCases[15], async () => {

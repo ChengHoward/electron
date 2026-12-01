@@ -1,4 +1,5 @@
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, session, webContents } = require('electron');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -39,15 +40,29 @@ app
     } else {
       assert.equal(mode, 'start');
       assert.equal(BrowserWindow.getAllWindows().length, 0);
+      assert.equal(webContents.getAllWebContents().length, 0);
       await ses.serviceWorkers.startWorkerForScope(origin + '/');
+      assert.equal(BrowserWindow.getAllWindows().length, 0);
+      assert.equal(webContents.getAllWebContents().length, 0);
     }
     const response = await fetch(origin + '/wait-worker-report?tenant=restart&after=' + after);
     assert.equal(response.status, 200);
     const report = await response.json();
+    assert.equal(report.snapshot.locale, environment.locale);
+    assert.equal(report.snapshot.numberLocale, environment.locale);
     assert.equal(report.snapshot.timezoneId, environment.timezoneId);
+    assert.equal(report.snapshot.language, environment.languages[0]);
     assert.deepEqual(report.snapshot.languages, environment.languages);
+    assert.deepEqual([report.snapshot.winterOffset, report.snapshot.summerOffset], [300, 240]);
+    assert.equal(report.snapshot.number, '1,234.5');
+    assert.match(report.headers['accept-language'], /^en-US,en;q=/);
     await ses.serviceWorkers._stopAllWorkers();
-    if (window) window.destroy();
+    if (window) {
+      const destroyed = once(window.webContents, 'destroyed', { signal: AbortSignal.timeout(5000) });
+      window.destroy();
+      await destroyed;
+    }
+    assert.equal(webContents.getAllWebContents().length, 0);
     ses.flushStorageData();
     process.stdout.write(
       JSON.stringify({
@@ -55,7 +70,9 @@ app
         mode,
         electron: process.versions.electron,
         environment: ses.getEnvironment(),
-        windows: BrowserWindow.getAllWindows().length
+        windows: BrowserWindow.getAllWindows().length,
+        webContents: webContents.getAllWebContents().length,
+        workerReport: report
       }) + '\n'
     );
     app.quit();
