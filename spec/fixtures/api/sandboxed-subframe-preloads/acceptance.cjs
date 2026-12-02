@@ -244,10 +244,18 @@ async function main() {
   await runCase(REQUIRED_CASES[10], async () => withWindow(newSession('opaque').ses, {}, async win => absent(await navigateChild(win, origin + '/child', 'sandbox="allow-scripts"'))));
   await runCase(REQUIRED_CASES[11], async () => withWindow(newSession('refresh', { excludeMatches: ['http://localhost/excluded*'] }).ses, {}, async win => {
     injected(await navigateChild(win, origin + '/child'));
+    await win.webContents.executeJavaScript('document.querySelector("iframe").src=' + JSON.stringify(origin + '/same-origin-replacement'));
+    injected(await nextReport(win, 1));
+    let released = await win.webContents.executeJavaScript('c16ReleaseState.released()');
+    assert.equal(released.filter(url => url === origin + '/child').length, 1);
+    assert.equal(released.includes(origin + '/same-origin-replacement'), false);
     await win.webContents.executeJavaScript('document.querySelector("iframe").src=' + JSON.stringify(otherOrigin + '/excluded'));
-    absent(await nextReport(win, 1));
+    absent(await nextReport(win, 2));
+    released = await win.webContents.executeJavaScript('c16ReleaseState.released()');
+    assert.equal(released.filter(url => url === origin + '/same-origin-replacement').length, 1);
     await win.webContents.executeJavaScript('document.querySelector("iframe").src=' + JSON.stringify(otherOrigin + '/permitted'));
-    injected(await nextReport(win, 2));
+    injected(await nextReport(win, 3));
+    return { sameOriginReleaseEvents: released, configuredExitAfterReplacement: true };
   }));
   await runCase(REQUIRED_CASES[12], async () => {
     const { ses, id } = newSession('unregister');

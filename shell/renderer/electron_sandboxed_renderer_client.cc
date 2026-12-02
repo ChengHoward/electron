@@ -110,7 +110,9 @@ void ElectronSandboxedRendererClient::DidCreateScriptContext(
     return;
   }
 
-  injected_frames_.insert(render_frame);
+  injected_frames_.insert_or_assign(
+      render_frame,
+      render_frame->GetWebFrame()->GetScriptContextWorldId(context));
 
   v8::HandleScope handle_scope{isolate};
   v8::Context::Scope context_scope{context};
@@ -159,6 +161,14 @@ void ElectronSandboxedRendererClient::WillReleaseScriptContext(
   v8::HandleScope handle_scope{isolate};
   v8::Context::Scope context_scope{context};
   preload_environment::EmitProcessEvent(context, "exit");
+}
+
+std::optional<int> ElectronSandboxedRendererClient::GetEnvironmentWorldId(
+    content::RenderFrame* render_frame) const {
+  const auto entry = injected_frames_.find(render_frame);
+  if (entry == injected_frames_.end())
+    return std::nullopt;
+  return entry->second;
 }
 
 void ElectronSandboxedRendererClient::EmitProcessEvent(

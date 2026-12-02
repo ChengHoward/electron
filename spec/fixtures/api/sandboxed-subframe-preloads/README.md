@@ -19,5 +19,10 @@ fixture tests sandboxed preload API isolation, not OS sandbox security. Linux
 container acceptance may need separately recorded sandbox infrastructure
 fallback. Ordinary per-window preloads are never broadened by this opt-in.
 
+The navigation case also captures a same-origin parent's isolated-world
+function before child teardown. It checks that the old preload's `exit` event
+is delivered once and that the replacement document receives a fresh preload.
+This lifecycle observation does not depend on the child IPC channel.
+
 No test result is recorded as passed until this exact script and its helpers
 actually run against a newly built round-two binary.

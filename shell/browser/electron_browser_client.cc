@@ -1975,7 +1975,8 @@ void ElectronBrowserClient::
     auto* prefs = WebContentsPreferences::From(contents);
     if (render_frame_host.GetFrameTreeNodeId() ==
             contents->GetPrimaryMainFrame()->GetFrameTreeNodeId() ||
-        (prefs && prefs->AllowsNodeIntegrationInSubFrames())) {
+        (prefs && (prefs->AllowsNodeIntegrationInSubFrames() ||
+                   prefs->AllowsSandboxedSubframePreloads()))) {
       associated_registry.AddInterface<mojom::ElectronApiIPC>(
           base::BindRepeating(
               [](content::RenderFrameHost* render_frame_host,
