@@ -26,13 +26,14 @@
 
 namespace electron::api {
 
-BrowserWindow::BrowserWindow(gin::Arguments* args,
-                             const gin_helper::Dictionary& options)
+BrowserWindow::BrowserWindow(
+    gin::Arguments* args,
+    const gin_helper::Dictionary& options,
+    const gin_helper::Dictionary& validated_web_preferences)
     : BaseWindow(args->isolate(), options) {
   // Use options.webPreferences in WebContents.
   v8::Isolate* isolate = args->isolate();
-  auto web_preferences = gin_helper::Dictionary::CreateEmpty(isolate);
-  options.Get(options::kWebPreferences, &web_preferences);
+  auto web_preferences = validated_web_preferences;
 
   // Copy the backgroundColor to webContents.
   std::string color;
@@ -74,7 +75,8 @@ BrowserWindow::BrowserWindow(gin::Arguments* args,
   // Creates the WebContentsView.
   WebContentsView* web_contents_view =
       WebContentsView::Create(isolate, web_preferences);
-  CHECK(web_contents_view);
+  if (!web_contents_view)
+    return;  // Preserve a validation/getter exception from the V8 factory.
 
   // The WebContents consumes the mark when it reads it, but an existing one
   // passed through the `webContents` option is never constructed here and so
@@ -393,7 +395,23 @@ gin_helper::WrappableBase* BrowserWindow::New(gin_helper::ErrorThrower thrower,
     return nullptr;
   }
 
-  return new BrowserWindow(args, options);
+  auto web_preferences = gin_helper::Dictionary::CreateEmpty(args->isolate());
+  {
+    v8::TryCatch try_catch(args->isolate());
+    options.Get(options::kWebPreferences, &web_preferences);
+    if (try_catch.HasCaught()) {
+      try_catch.ReThrow();
+      return nullptr;
+    }
+  }
+  if (!WebContentsPreferences::ValidateSandboxedSubframePreloads(
+          web_preferences, &error_message)) {
+    if (!error_message.empty())
+      thrower.ThrowTypeError(error_message);
+    return nullptr;
+  }
+
+  return new BrowserWindow(args, options, web_preferences);
 }
 
 // static

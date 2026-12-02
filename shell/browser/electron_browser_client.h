@@ -86,6 +86,8 @@ class ElectronBrowserClient : public content::ContentBrowserClient,
   // content::ContentBrowserClient:
   base::i18n::LanguageTag GetApplicationLocale() override;
   std::string GetAcceptLangs(content::BrowserContext* context) override;
+  std::optional<float> GetDeviceMemoryOverride(
+      content::BrowserContext* context) override;
   bool IsBrowserContextEnvironmentLocked(
       content::BrowserContext* context) override;
   void UpdateRendererPreferencesForWorker(

@@ -2773,6 +2773,15 @@ Takes a V8 heap snapshot and saves it to `filePath`.
 Returns `boolean` - whether or not this WebContents will throttle animations and timers
 when the page becomes backgrounded. This also affects the Page Visibility API.
 
+#### `contents.getSandboxedSubframePreloads()`
+
+Returns `boolean` - the validated `webPreferences.sandboxedSubframePreloads`
+configuration for this WebContents. This is read-only and defaults to `false`.
+It confirms native support and configuration, but does not confirm that a
+particular frame matched a registered script or executed it. Verify required
+document-start behavior with an application-specific frame handshake. It does
+not report OS sandbox security validation.
+
 #### `contents.setBackgroundThrottling(allowed)`
 
 <!--

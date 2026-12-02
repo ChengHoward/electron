@@ -406,11 +406,13 @@ ElectronBrowserContext::ElectronBrowserContext(
     bool in_memory,
     base::DictValue options,
     std::optional<SessionEnvironment> environment,
+    std::optional<SessionHardwareProfile> hardware_profile,
     std::optional<std::string> webrtc_ip_handling_policy)
     : in_memory_pref_store_(new ValueMapPrefStore),
       storage_policy_(base::MakeRefCounted<SpecialStoragePolicy>()),
       protocol_registry_(base::WrapUnique(new ProtocolRegistry(this))),
       environment_(std::move(environment)),
+      hardware_profile_(std::move(hardware_profile)),
       webrtc_ip_handling_policy_(std::move(webrtc_ip_handling_policy)),
       in_memory_(in_memory),
       ssl_config_(network::mojom::SSLConfig::New()) {
@@ -1357,12 +1359,20 @@ ElectronBrowserContext* ElectronBrowserContext::From(
   std::optional<SessionEnvironment> environment;
   if (!ParseSessionEnvironment(options, &environment, error))
     return nullptr;
+  std::optional<SessionHardwareProfile> hardware_profile;
+  if (!ParseSessionHardwareProfile(options, &hardware_profile, error))
+    return nullptr;
   std::optional<std::string> webrtc_ip_handling_policy;
   if (!ParseWebRTCIPHandlingPolicy(options, &webrtc_ip_handling_policy, error))
     return nullptr;
   auto& context = ContextMap()[PartitionKey(partition, in_memory)];
   if (context && environment && context->environment_ != environment) {
     *error = "Session environment is frozen; use a new partition";
+    return nullptr;
+  }
+  if (context && hardware_profile &&
+      context->hardware_profile_ != hardware_profile) {
+    *error = "Session hardwareProfile is frozen; use a new partition";
     return nullptr;
   }
   if (context && webrtc_ip_handling_policy &&
@@ -1373,7 +1383,8 @@ ElectronBrowserContext* ElectronBrowserContext::From(
   if (!context) {
     context.reset(new ElectronBrowserContext{
         std::cref(partition), in_memory, std::move(options),
-        std::move(environment), std::move(webrtc_ip_handling_policy)});
+        std::move(environment), std::move(hardware_profile),
+        std::move(webrtc_ip_handling_policy)});
   }
   return context.get();
 }
@@ -1395,12 +1406,20 @@ ElectronBrowserContext* ElectronBrowserContext::FromPath(
   std::optional<SessionEnvironment> environment;
   if (!ParseSessionEnvironment(options, &environment, error))
     return nullptr;
+  std::optional<SessionHardwareProfile> hardware_profile;
+  if (!ParseSessionHardwareProfile(options, &hardware_profile, error))
+    return nullptr;
   std::optional<std::string> webrtc_ip_handling_policy;
   if (!ParseWebRTCIPHandlingPolicy(options, &webrtc_ip_handling_policy, error))
     return nullptr;
   auto& context = ContextMap()[PartitionKey(path)];
   if (context && environment && context->environment_ != environment) {
     *error = "Session environment is frozen; use a new path";
+    return nullptr;
+  }
+  if (context && hardware_profile &&
+      context->hardware_profile_ != hardware_profile) {
+    *error = "Session hardwareProfile is frozen; use a new path";
     return nullptr;
   }
   if (context && webrtc_ip_handling_policy &&
@@ -1411,7 +1430,7 @@ ElectronBrowserContext* ElectronBrowserContext::FromPath(
   if (!context) {
     context.reset(new ElectronBrowserContext{
         std::cref(path), false, std::move(options), std::move(environment),
-        std::move(webrtc_ip_handling_policy)});
+        std::move(hardware_profile), std::move(webrtc_ip_handling_policy)});
   }
   return context.get();
 }

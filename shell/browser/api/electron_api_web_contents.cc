@@ -3575,7 +3575,8 @@ void WebContents::MaybeSendRendererStartupData(
   const GURL& url = navigation_handle->GetURL();
   bool main_frame = navigation_handle->IsInMainFrame();
   bool allow_subframes =
-      web_prefs && web_prefs->AllowsNodeIntegrationInSubFrames();
+      web_prefs && (web_prefs->AllowsNodeIntegrationInSubFrames() ||
+                    web_prefs->AllowsSandboxedSubframePreloads());
   // DevTools itself, or an extension document hosted inside the DevTools
   // front-end (a devtools_page / panel). An extension frame embedded in an
   // ordinary page is treated like any other subframe.
@@ -3995,6 +3996,11 @@ void WebContents::NavigationEntryCommitted(
 
 bool WebContents::GetBackgroundThrottling() const {
   return background_throttling_;
+}
+
+bool WebContents::GetSandboxedSubframePreloads() const {
+  auto* preferences = WebContentsPreferences::From(web_contents());
+  return preferences && preferences->AllowsSandboxedSubframePreloads();
 }
 
 void WebContents::SetBackgroundThrottling(bool allowed) {
@@ -9093,6 +9099,8 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
       .SetMethod<&WebContents::Close>("close")
       .SetMethod<&WebContents::GetBackgroundThrottling>(
           "getBackgroundThrottling")
+      .SetMethod<&WebContents::GetSandboxedSubframePreloads>(
+          "getSandboxedSubframePreloads")
       .SetMethod<&WebContents::SetBackgroundThrottling>(
           "setBackgroundThrottling")
       .SetProperty<&WebContents::GetBackgroundThrottling,
@@ -9313,6 +9321,13 @@ ElectronBrowserContext* WebContents::GetBrowserContext() const {
 // static
 WebContents* WebContents::New(v8::Isolate* isolate,
                               const gin_helper::Dictionary& options) {
+  std::string error;
+  if (!WebContentsPreferences::ValidateSandboxedSubframePreloads(options,
+                                                                 &error)) {
+    if (!error.empty())
+      gin_helper::ErrorThrower(isolate).ThrowTypeError(error);
+    return nullptr;
+  }
   auto* contents = cppgc::MakeGarbageCollected<WebContents>(
       isolate->GetCppHeap()->GetAllocationHandle(), isolate, options);
   contents->InitializeJS(isolate);
@@ -9396,6 +9411,13 @@ WebContents* WebContents::FromOrCreate(v8::Isolate* isolate,
 WebContents* WebContents::CreateFromWebPreferences(
     v8::Isolate* isolate,
     const gin_helper::Dictionary& web_preferences) {
+  std::string error;
+  if (!WebContentsPreferences::ValidateSandboxedSubframePreloads(
+          web_preferences, &error)) {
+    if (!error.empty())
+      gin_helper::ErrorThrower(isolate).ThrowTypeError(error);
+    return nullptr;
+  }
   // Check if webPreferences has |webContents| option.
   WebContents* web_contents = nullptr;
   if (web_preferences.GetHidden("webContents", &web_contents) && web_contents) {

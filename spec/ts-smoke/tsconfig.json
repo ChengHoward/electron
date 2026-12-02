@@ -12,6 +12,8 @@
     "electron/input-sequence.ts",
     "electron/session-environment.ts",
     "electron/session-webrtc-policy.ts",
+    "electron/session-hardware-profile.ts",
+    "electron/sandboxed-subframe-preloads.ts",
     "electron/file-input.ts",
     "electron/public-api-contract.ts",
     "electron/renderer.ts",

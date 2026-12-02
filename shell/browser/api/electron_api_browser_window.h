@@ -37,7 +37,9 @@ class BrowserWindow : public BaseWindow,
   BrowserWindow& operator=(const BrowserWindow&) = delete;
 
  protected:
-  BrowserWindow(gin::Arguments* args, const gin_helper::Dictionary& options);
+  BrowserWindow(gin::Arguments* args,
+                const gin_helper::Dictionary& options,
+                const gin_helper::Dictionary& validated_web_preferences);
   ~BrowserWindow() override;
 
   // content::WebContentsObserver:

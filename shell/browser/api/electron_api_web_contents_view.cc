@@ -536,7 +536,17 @@ WebContentsView* WebContentsView::New(gin::Arguments* const args) {
         return nullptr;
       }
       v8::Local<v8::Value> web_preferences_value;
-      if (options.Get("webPreferences", &web_preferences_value)) {
+      bool has_web_preferences;
+      {
+        v8::TryCatch try_catch(isolate);
+        has_web_preferences =
+            options.Get("webPreferences", &web_preferences_value);
+        if (try_catch.HasCaught()) {
+          try_catch.ReThrow();
+          return nullptr;
+        }
+      }
+      if (has_web_preferences) {
         if (!gin::ConvertFromV8(isolate, web_preferences_value,
                                 &web_preferences)) {
           args->ThrowTypeError("options.webPreferences must be an object");
@@ -563,6 +573,13 @@ WebContentsView* WebContentsView::New(gin::Arguments* const args) {
 
   if (web_preferences.IsEmpty())
     web_preferences = gin_helper::Dictionary::CreateEmpty(isolate);
+  std::string subframe_preload_error;
+  if (!WebContentsPreferences::ValidateSandboxedSubframePreloads(
+          web_preferences, &subframe_preload_error)) {
+    if (!subframe_preload_error.empty())
+      args->ThrowTypeError(subframe_preload_error);
+    return nullptr;
+  }
   if (!web_preferences.Has(options::kShow))
     web_preferences.Set(options::kShow, false);
 
@@ -572,6 +589,8 @@ WebContentsView* WebContentsView::New(gin::Arguments* const args) {
 
   auto* web_contents =
       WebContents::CreateFromWebPreferences(isolate, web_preferences);
+  if (!web_contents)
+    return nullptr;
 
   auto* view = cppgc::MakeGarbageCollected<WebContentsView>(
       isolate->GetCppHeap()->GetAllocationHandle(), web_contents);

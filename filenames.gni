@@ -568,6 +568,8 @@ filenames = {
     "shell/browser/serial/serial_chooser_controller.h",
     "shell/browser/session_environment.cc",
     "shell/browser/session_environment.h",
+    "shell/browser/session_hardware_profile.cc",
+    "shell/browser/session_hardware_profile.h",
     "shell/browser/session_preferences.cc",
     "shell/browser/session_preferences.h",
     "shell/browser/special_storage_policy.cc",

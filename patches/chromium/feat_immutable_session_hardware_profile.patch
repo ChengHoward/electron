@@ -1,0 +1,335 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Electron contributors <electron@github.com>
+Date: Wed, 2 Dec 2026 14:00:00 +0800
+Subject: feat: immutable BrowserContext hardware test profile
+
+Initialize renderer-reported capabilities before Blink and V8 startup. Worker
+and frame getters share the immutable renderer profile. Browser-originated
+Device-Memory hints use the owning BrowserContext rather than browser-global
+physical memory. Preserve Client Hints negotiation and reject conflicting CDP
+hardware and touch mutations before any inspector state changes.
+
+This Electron-specific bounded testing policy is not intended for upstreaming.
+
+diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
+index ce04834fe1..8a5ddadee9 100644
+--- a/content/browser/client_hints/client_hints.cc
++++ b/content/browser/client_hints/client_hints.cc
+@@ -237,11 +237,13 @@ void RemoveClientHintHeader(WebClientHintsType client_hint_type,
+ }
+ 
+ void AddDeviceMemoryHeader(net::HttpRequestHeaders* headers,
++                           BrowserContext* context,
+                            bool use_deprecated_version = false) {
+   CHECK(headers, base::NotFatalUntil::M160);
+   blink::ApproximatedDeviceMemory::Initialize();
+   const float device_memory =
+-      blink::ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++      GetContentClient()->browser()->GetDeviceMemoryOverride(context).value_or(
++          blink::ApproximatedDeviceMemory::GetApproximatedDeviceMemory());
+   CHECK_LT(0.0, device_memory, base::NotFatalUntil::M160);
+   SetHeaderToDouble(headers,
+                     use_deprecated_version
+@@ -876,10 +878,10 @@ void AddRequestClientHintsHeaders(
+ 
+   // Add Headers
+   if (ShouldAddClientHint(data, WebClientHintsType::kDeviceMemory_DEPRECATED)) {
+-    AddDeviceMemoryHeader(headers, /*use_deprecated_version*/ true);
++    AddDeviceMemoryHeader(headers, context, /*use_deprecated_version*/ true);
+   }
+   if (ShouldAddClientHint(data, WebClientHintsType::kDeviceMemory)) {
+-    AddDeviceMemoryHeader(headers);
++    AddDeviceMemoryHeader(headers, context);
+   }
+   if (ShouldAddClientHint(data, WebClientHintsType::kDpr_DEPRECATED)) {
+     AddDPRHeader(headers, context, url, /*use_deprecated_version*/ true);
+diff --git a/content/public/browser/content_browser_client.cc b/content/public/browser/content_browser_client.cc
+index 0c8f414a74..1a19c9d4b8 100644
+--- a/content/public/browser/content_browser_client.cc
++++ b/content/public/browser/content_browser_client.cc
+@@ -488,6 +488,11 @@ bool ContentBrowserClient::IsBrowserContextEnvironmentLocked(
+   return false;
+ }
+ 
++std::optional<float> ContentBrowserClient::GetDeviceMemoryOverride(
++    BrowserContext* context) {
++  return std::nullopt;
++}
++
+ gfx::ImageSkia ContentBrowserClient::GetDefaultFavicon() {
+   return gfx::ImageSkia();
+ }
+diff --git a/content/public/browser/content_browser_client.h b/content/public/browser/content_browser_client.h
+index 6fdbd04937..5fd41fea30 100644
+--- a/content/public/browser/content_browser_client.h
++++ b/content/public/browser/content_browser_client.h
+@@ -938,6 +938,10 @@ class CONTENT_EXPORT ContentBrowserClient {
+   // (Not called GetAcceptLanguages so it doesn't clash with win32).
+   virtual std::string GetAcceptLangs(BrowserContext* context);
+ 
++  // Optional immutable per-BrowserContext reported memory for negotiated
++  // Device-Memory hints. The browser's physical-memory cache stays unchanged.
++  virtual std::optional<float> GetDeviceMemoryOverride(BrowserContext* context);
++
+   // Whether the embedder has frozen the context's runtime environment. CDP
+   // must reject language overrides before mutating browser network state.
+   virtual bool IsBrowserContextEnvironmentLocked(BrowserContext* context);
+diff --git a/content/renderer/renderer_main.cc b/content/renderer/renderer_main.cc
+index f4d60ecef1..287c58e72e 100644
+--- a/content/renderer/renderer_main.cc
++++ b/content/renderer/renderer_main.cc
+@@ -58,6 +58,7 @@
+ #include "services/tracing/public/cpp/trace_startup.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/session_hardware_profile.h"
+ #include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/scheduler/web_thread_scheduler.h"
+@@ -157,6 +158,21 @@ int RendererMain(MainFunctionParams parameters) {
+ 
+   const base::CommandLine& command_line = *parameters.command_line;
+ 
++  if (command_line.HasSwitch(blink::switches::kSessionHardwareConcurrency)) {
++    CHECK(!command_line.HasSwitch(switches::kSingleProcess));
++    blink::SessionHardwareProfile profile{};
++    CHECK(base::StringToInt(command_line.GetSwitchValueASCII(
++                                blink::switches::kSessionHardwareConcurrency),
++                            &profile.hardware_concurrency));
++    CHECK(base::StringToInt(
++        command_line.GetSwitchValueASCII(blink::switches::kSessionDeviceMemory),
++        &profile.device_memory));
++    CHECK(base::StringToInt(command_line.GetSwitchValueASCII(
++                                blink::switches::kSessionMaxTouchPoints),
++                            &profile.max_touch_points));
++    blink::SetSessionHardwareProfile(profile);
++  }
++
+   if (command_line.HasSwitch(blink::switches::kSessionEnvironmentLocale)) {
+     // The embedder supplied an immutable BrowserContext environment. Apply
+     // after the Linux zygote fork, before Blink caches platform language or
+diff --git a/third_party/blink/common/BUILD.gn b/third_party/blink/common/BUILD.gn
+index 9173363a6d..fec721eb79 100644
+--- a/third_party/blink/common/BUILD.gn
++++ b/third_party/blink/common/BUILD.gn
+@@ -260,6 +260,7 @@ source_set("common") {
+     "scheme_registry.cc",
+     "script_tools/script_tool_utils.cc",
+     "security/address_space_feature.cc",
++    "session_hardware_profile.cc",
+     "service_worker/service_worker_loader_helpers.cc",
+     "service_worker/service_worker_router_rule.cc",
+     "service_worker/service_worker_router_rule_mojom_traits.cc",
+diff --git a/third_party/blink/common/device_memory/approximated_device_memory.cc b/third_party/blink/common/device_memory/approximated_device_memory.cc
+index 7fd53ebba0..0a2e18b44b 100644
+--- a/third_party/blink/common/device_memory/approximated_device_memory.cc
++++ b/third_party/blink/common/device_memory/approximated_device_memory.cc
+@@ -9,6 +9,7 @@
+ #include "base/feature_list.h"
+ #include "base/system/sys_info.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/public/common/session_hardware_profile.h"
+ 
+ namespace blink {
+ 
+@@ -27,6 +28,9 @@ void ApproximatedDeviceMemory::Initialize() {
+ 
+ // static
+ float ApproximatedDeviceMemory::GetApproximatedDeviceMemory() {
++  if (const auto& profile = GetSessionHardwareProfile()) {
++    return static_cast<float>(profile->device_memory);
++  }
+   return approximated_device_memory_gb_;
+ }
+ 
+diff --git a/third_party/blink/common/session_hardware_profile.cc b/third_party/blink/common/session_hardware_profile.cc
+new file mode 100644
+index 0000000000..77bebf41a3
+--- /dev/null
++++ b/third_party/blink/common/session_hardware_profile.cc
+@@ -0,0 +1,32 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "third_party/blink/public/common/session_hardware_profile.h"
++
++#include "base/check.h"
++#include "base/check_op.h"
++
++namespace blink {
++namespace {
++// Written before renderer threads and isolates exist, then read-only.
++std::optional<SessionHardwareProfile> profile;
++}  // namespace
++
++void SetSessionHardwareProfile(SessionHardwareProfile value) {
++  CHECK(!profile);
++  CHECK_GE(value.hardware_concurrency, 1);
++  CHECK_LE(value.hardware_concurrency, 256);
++  CHECK(value.device_memory == 2 || value.device_memory == 4 ||
++        value.device_memory == 8 || value.device_memory == 16 ||
++        value.device_memory == 32);
++  CHECK_GE(value.max_touch_points, 0);
++  CHECK_LE(value.max_touch_points, 16);
++  profile = value;
++}
++
++const std::optional<SessionHardwareProfile>& GetSessionHardwareProfile() {
++  return profile;
++}
++
++}  // namespace blink
+diff --git a/third_party/blink/common/switches.cc b/third_party/blink/common/switches.cc
+index 50ed823830..e6bb3c84e4 100644
+--- a/third_party/blink/common/switches.cc
++++ b/third_party/blink/common/switches.cc
+@@ -6,6 +6,10 @@
+ 
+ namespace blink {
+ namespace switches {
++const char kSessionHardwareConcurrency[] =
++    "electron-session-hardware-concurrency";
++const char kSessionDeviceMemory[] = "electron-session-device-memory";
++const char kSessionMaxTouchPoints[] = "electron-session-max-touch-points";
+ 
+ // Renderer-local immutable Session defaults, applied after any Linux zygote
+ // fork. These do not change browser-process ICU or the host configuration.
+diff --git a/third_party/blink/public/common/BUILD.gn b/third_party/blink/public/common/BUILD.gn
+index 7c8ff2816a..70563f004f 100644
+--- a/third_party/blink/public/common/BUILD.gn
++++ b/third_party/blink/public/common/BUILD.gn
+@@ -280,6 +280,7 @@ source_set("headers") {
+     "security/protocol_handler_security_level.h",
+     "security/security_style.h",
+     "security_context/insecure_request_policy.h",
++    "session_hardware_profile.h",
+     "service_worker/extended_service_worker_status_code.h",
+     "service_worker/service_worker_loader_helpers.h",
+     "service_worker/service_worker_router_rule.h",
+diff --git a/third_party/blink/public/common/session_hardware_profile.h b/third_party/blink/public/common/session_hardware_profile.h
+new file mode 100644
+index 0000000000..732271758d
+--- /dev/null
++++ b/third_party/blink/public/common/session_hardware_profile.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_SESSION_HARDWARE_PROFILE_H_
++#define THIRD_PARTY_BLINK_PUBLIC_COMMON_SESSION_HARDWARE_PROFILE_H_
++
++#include <optional>
++
++#include "third_party/blink/public/common/common_export.h"
++
++namespace blink {
++
++struct SessionHardwareProfile {
++  int hardware_concurrency;
++  int device_memory;
++  int max_touch_points;
++};
++
++// RendererMain sets this once after a zygote fork, before any Blink/V8 work.
++// BrowserContext ownership prevents renderer reuse across Sessions. Browser
++// processes never set this process-local value: network hints use a delegate.
++BLINK_COMMON_EXPORT void SetSessionHardwareProfile(
++    SessionHardwareProfile value);
++BLINK_COMMON_EXPORT const std::optional<SessionHardwareProfile>&
++GetSessionHardwareProfile();
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_PUBLIC_COMMON_SESSION_HARDWARE_PROFILE_H_
+diff --git a/third_party/blink/public/common/switches.h b/third_party/blink/public/common/switches.h
+index 63a5a29419..fb80b2b3b9 100644
+--- a/third_party/blink/public/common/switches.h
++++ b/third_party/blink/public/common/switches.h
+@@ -63,6 +63,9 @@ BLINK_COMMON_EXPORT extern const char kNetworkQuietTimeout[];
+ BLINK_COMMON_EXPORT extern const char kSessionEnvironmentLocale[];
+ BLINK_COMMON_EXPORT extern const char kSessionEnvironmentLanguages[];
+ BLINK_COMMON_EXPORT extern const char kSessionEnvironmentTimezone[];
++BLINK_COMMON_EXPORT extern const char kSessionHardwareConcurrency[];
++BLINK_COMMON_EXPORT extern const char kSessionDeviceMemory[];
++BLINK_COMMON_EXPORT extern const char kSessionMaxTouchPoints[];
+ BLINK_COMMON_EXPORT extern const char kShowContentfulPaintRects[];
+ BLINK_COMMON_EXPORT extern const char kShowLayoutShiftRegions[];
+ BLINK_COMMON_EXPORT extern const char kShowPaintRects[];
+diff --git a/third_party/blink/renderer/core/events/navigator_events.cc b/third_party/blink/renderer/core/events/navigator_events.cc
+index a57561775c..fa75b839e3 100644
+--- a/third_party/blink/renderer/core/events/navigator_events.cc
++++ b/third_party/blink/renderer/core/events/navigator_events.cc
+@@ -30,6 +30,7 @@
+ 
+ #include "third_party/blink/renderer/core/events/navigator_events.h"
+ 
++#include "third_party/blink/public/common/session_hardware_profile.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
+@@ -38,6 +39,9 @@
+ namespace blink {
+ 
+ int32_t NavigatorEvents::maxTouchPoints(Navigator& navigator) {
++  if (const auto& profile = GetSessionHardwareProfile()) {
++    return profile->max_touch_points;
++  }
+   LocalDOMWindow* window = navigator.DomWindow();
+   return window ? window->GetFrame()->GetSettings()->GetMaxTouchPoints() : 0;
+ }
+diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+index f5c0db2d1b..ec1719ea6d 100644
+--- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
++++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+@@ -5,10 +5,14 @@
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ 
+ #include "base/system/sys_info.h"
++#include "third_party/blink/public/common/session_hardware_profile.h"
+ 
+ namespace blink {
+ 
+ unsigned NavigatorConcurrentHardware::hardwareConcurrency() const {
++  if (const auto& profile = GetSessionHardwareProfile()) {
++    return static_cast<unsigned>(profile->hardware_concurrency);
++  }
+   return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
+ }
+ 
+diff --git a/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc b/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
+index 23e4962082..902f9a41e1 100644
+--- a/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
++++ b/third_party/blink/renderer/core/inspector/inspector_emulation_agent.cc
+@@ -11,6 +11,7 @@
+ #include "third_party/blink/public/common/buildflags.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/common/loader/network_utils.h"
++#include "third_party/blink/public/common/session_hardware_profile.h"
+ #include "third_party/blink/public/common/switches.h"
+ #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -438,6 +439,10 @@ protocol::Response InspectorEmulationAgent::setDocumentCookieDisabled(
+ protocol::Response InspectorEmulationAgent::setTouchEmulationEnabled(
+     bool enabled,
+     std::optional<int> max_touch_points) {
++  if (GetSessionHardwareProfile()) {
++    return protocol::Response::ServerError(
++        "Session hardwareProfile locks touch emulation");
++  }
+   protocol::Response response = AssertPage();
+   if (!response.IsSuccess())
+     return response;
+@@ -904,6 +909,11 @@ protocol::Response InspectorEmulationAgent::setDataSaverOverride(
+ 
+ protocol::Response InspectorEmulationAgent::setHardwareConcurrencyOverride(
+     int hardware_concurrency) {
++  if (const auto& profile = GetSessionHardwareProfile();
++      profile && hardware_concurrency != profile->hardware_concurrency) {
++    return protocol::Response::ServerError(
++        "Session hardwareProfile locks hardwareConcurrency");
++  }
+   if (hardware_concurrency <= 0) {
+     return protocol::Response::InvalidParams(
+         "HardwareConcurrency must be a positive number");

@@ -78,6 +78,12 @@ class WebContentsPreferences
   // have, following the same rules as ShouldUseSandbox().
   static bool IsSandboxed(const gin_helper::Dictionary& web_preferences);
 
+  // The opt-in is stricter than legacy Node-in-subframes: it only authorizes
+  // sandboxed isolated Session preloads, never Node.js in a page or worker.
+  static bool ValidateSandboxedSubframePreloads(
+      const gin_helper::Dictionary& web_preferences,
+      std::string* error);
+
   ~WebContentsPreferences() override;
 
   // disable copy
@@ -115,6 +121,9 @@ class WebContentsPreferences
   bool AllowsNodeIntegrationInSubFrames() const {
     return renderer_.node_integration_in_sub_frames;
   }
+  bool AllowsSandboxedSubframePreloads() const {
+    return sandboxed_subframe_preloads_;
+  }
   bool ShouldDisablePopups() const { return disable_popups_; }
   bool IsWebSecurityEnabled() const { return web_security_; }
   std::optional<base::FilePath> GetPreloadPath() const { return preload_path_; }
@@ -144,6 +153,7 @@ class WebContentsPreferences
   bool plugins_;
   bool node_integration_;
   bool node_integration_in_worker_;
+  bool sandboxed_subframe_preloads_ = false;
   bool disable_html_fullscreen_window_resize_;
   bool webview_tag_;
   bool context_isolation_;

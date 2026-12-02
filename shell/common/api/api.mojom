@@ -28,6 +28,11 @@ struct PreloadScriptData {
 // filled renderer-side from node::per_process::metadata.
 struct RendererStartupData {
   array<PreloadScriptData> preload_scripts;
+  // Browser-authorized, sandboxed isolated preload in a navigated HTTP(S)
+  // subframe. Never inferred renderer-side from page content or URL alone.
+  bool sandboxed_subframe_preloads = false;
+  string sandboxed_subframe_preload_url;
+  string sandboxed_subframe_preload_origin;
   // Browser process.env, captured fresh per push.
   map<string, string> environment;
   string helper_exec_path;

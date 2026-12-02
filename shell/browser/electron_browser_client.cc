@@ -28,6 +28,7 @@
 #include "base/path_service.h"
 #include "base/process/process_metrics.h"
 #include "base/strings/escape.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/picture_in_picture/video_overlay_window.h"
@@ -555,6 +556,9 @@ void ElectronBrowserClient::OverrideWebPreferences(
   if (context->environment())
     renderer_prefs->accept_languages =
         context->environment()->AcceptLanguages();
+  if (context->hardware_profile())
+    prefs->pointer_events_max_touch_points =
+        context->hardware_profile()->max_touch_points;
   // This also covers popup/OOPIF preference creation before the JS wrapper is
   // adopted, and keeps explicit WebContents API overrides across refreshes.
   api::WebContents::ApplySessionWebRTCIPHandlingPolicy(web_contents);
@@ -722,6 +726,21 @@ void ElectronBrowserClient::AppendExtraCommandLineSwitches(
     if (render_process_host) {
       auto* context = static_cast<ElectronBrowserContext*>(
           render_process_host->GetBrowserContext());
+      command_line->RemoveSwitch(blink::switches::kSessionHardwareConcurrency);
+      command_line->RemoveSwitch(blink::switches::kSessionDeviceMemory);
+      command_line->RemoveSwitch(blink::switches::kSessionMaxTouchPoints);
+      if (const auto& profile = context->hardware_profile()) {
+        CHECK(!content::RenderProcessHost::run_renderer_in_process());
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionHardwareConcurrency,
+            base::NumberToString(profile->hardware_concurrency));
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionDeviceMemory,
+            base::NumberToString(profile->device_memory));
+        command_line->AppendSwitchASCII(
+            blink::switches::kSessionMaxTouchPoints,
+            base::NumberToString(profile->max_touch_points));
+      }
       if (const auto& environment = context->environment()) {
         CHECK(!content::RenderProcessHost::run_renderer_in_process());
         command_line->AppendSwitchASCII(
@@ -2084,6 +2103,15 @@ std::string ElectronBrowserClient::GetAcceptLangs(
   return ContentBrowserClient::GetAcceptLangs(context);
 }
 
+std::optional<float> ElectronBrowserClient::GetDeviceMemoryOverride(
+    content::BrowserContext* context) {
+  auto* electron_context = static_cast<ElectronBrowserContext*>(context);
+  if (electron_context && electron_context->hardware_profile())
+    return static_cast<float>(
+        electron_context->hardware_profile()->device_memory);
+  return std::nullopt;
+}
+
 bool ElectronBrowserClient::IsBrowserContextEnvironmentLocked(
     content::BrowserContext* context) {
   auto* electron_context = static_cast<ElectronBrowserContext*>(context);
@@ -2111,7 +2139,7 @@ bool ElectronBrowserClient::ShouldUseSpareRenderProcessHost(
   // A spare must not initialize ICU using an application-wide default and
   // subsequently be adopted by a configured Session.
   auto* context = static_cast<ElectronBrowserContext*>(browser_context);
-  if (context->environment()) {
+  if (context->environment() || context->hardware_profile()) {
     refused_reason = content::ContentBrowserClient::
         SpareProcessRefusedByEmbedderReason::DefaultDisabled;
     return false;

@@ -1139,6 +1139,11 @@ base::Value Session::GetEnvironment() const {
   return environment ? base::Value(environment->ToValue()) : base::Value();
 }
 
+base::Value Session::GetHardwareProfile() const {
+  const auto& profile = browser_context()->hardware_profile();
+  return profile ? base::Value(profile->ToValue()) : base::Value();
+}
+
 base::Value Session::GetWebRTCIPHandlingPolicy() const {
   const auto& policy = browser_context_->webrtc_ip_handling_policy();
   return policy ? base::Value(*policy) : base::Value();
@@ -1971,6 +1976,7 @@ void Session::FillObjectTemplate(v8::Isolate* isolate,
       .SetMethod<&Session::IsPersistent>("isPersistent")
       .SetMethod<&Session::SetUserAgent>("setUserAgent")
       .SetMethod<&Session::GetEnvironment>("getEnvironment")
+      .SetMethod<&Session::GetHardwareProfile>("getHardwareProfile")
       .SetMethod<&Session::GetWebRTCIPHandlingPolicy>(
           "getWebRTCIPHandlingPolicy")
       .SetMethod<&Session::GetUserAgent>("getUserAgent")
@@ -2057,6 +2063,82 @@ namespace {
 
 using electron::api::Session;
 
+bool ReadHardwareProfile(v8::Local<v8::Object> object,
+                         gin::Arguments* args,
+                         base::DictValue* options) {
+  auto* isolate = args->isolate();
+  auto context = isolate->GetCurrentContext();
+  const auto profile_key = gin::StringToV8(isolate, "hardwareProfile");
+  bool owns;
+  if (!object->HasOwnProperty(context, profile_key).To(&owns))
+    return false;
+  if (!owns) {
+    bool has;
+    if (!object->Has(context, profile_key).To(&has))
+      return false;
+    if (has) {
+      args->ThrowTypeError("hardwareProfile must be an own Session option");
+      return false;
+    }
+    return true;
+  }
+  v8::Local<v8::Value> raw;
+  if (!object->Get(context, profile_key).ToLocal(&raw))
+    return false;
+  if (raw->IsUndefined())
+    return true;
+  if (!raw->IsObject() || raw->IsArray() || raw->IsFunction()) {
+    args->ThrowTypeError("hardwareProfile must be an object");
+    return false;
+  }
+  auto profile = raw.As<v8::Object>();
+  v8::Local<v8::Array> keys;
+  if (!profile
+           ->GetOwnPropertyNames(context, v8::ALL_PROPERTIES,
+                                 v8::KeyConversionMode::kConvertToString)
+           .ToLocal(&keys))
+    return false;
+  std::set<std::string> expected = {"hardwareConcurrency", "deviceMemory",
+                                    "maxTouchPoints"};
+  if (keys->Length() != expected.size()) {
+    args->ThrowTypeError("hardwareProfile requires exactly three fields");
+    return false;
+  }
+  for (uint32_t index = 0; index < keys->Length(); ++index) {
+    v8::Local<v8::Value> key;
+    if (!keys->Get(context, index).ToLocal(&key))
+      return false;
+    std::string name;
+    if (!key->IsString() || !gin::ConvertFromV8(isolate, key, &name) ||
+        expected.erase(name) != 1) {
+      args->ThrowTypeError("hardwareProfile contains an unknown property");
+      return false;
+    }
+  }
+  base::DictValue snapshot;
+  for (const char* field :
+       {"hardwareConcurrency", "deviceMemory", "maxTouchPoints"}) {
+    const auto key = gin::StringToV8(isolate, field);
+    bool owns_field;
+    if (!profile->HasOwnProperty(context, key).To(&owns_field))
+      return false;
+    if (!owns_field) {
+      args->ThrowTypeError("hardwareProfile fields must be own properties");
+      return false;
+    }
+    v8::Local<v8::Value> value;
+    if (!profile->Get(context, key).ToLocal(&value))
+      return false;
+    if (!value->IsInt32()) {
+      args->ThrowTypeError("hardwareProfile fields must be integer numbers");
+      return false;
+    }
+    snapshot.Set(field, value.As<v8::Int32>()->Value());
+  }
+  options->Set("hardwareProfile", std::move(snapshot));
+  return true;
+}
+
 // Read supported factory options directly. V8ValueConverter drops functions,
 // undefined and symbols, and catches property-getter exceptions internally.
 // Reading the environment through that converter would weaken its schema and
@@ -2079,6 +2161,8 @@ bool ReadSessionOptions(gin::Arguments* args, base::DictValue* options) {
   v8::Isolate* isolate = args->isolate();
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
   v8::Local<v8::Object> object = raw_options.As<v8::Object>();
+  if (!ReadHardwareProfile(object, args, options))
+    return false;
   const auto environment_key = gin::StringToV8(isolate, "environment");
   bool owns_environment;
   if (!object->HasOwnProperty(context, environment_key).To(&owns_environment))

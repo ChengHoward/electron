@@ -164,18 +164,36 @@ mojom::RendererStartupDataPtr BuildForFrame(content::RenderFrameHost* rfh,
       preload_code_cache::ScopeForFrame(rfh);
   auto* web_contents = content::WebContents::FromRenderFrameHost(rfh);
   const bool sandboxed = IsFrameInSandboxedRenderer(rfh);
+  auto* web_prefs = WebContentsPreferences::From(web_contents);
+  const bool restricted_subframe =
+      rfh->GetParent() && web_prefs &&
+      web_prefs->AllowsSandboxedSubframePreloads() &&
+      !web_prefs->AllowsNodeIntegrationInSubFrames();
+  if (restricted_subframe &&
+      (!sandboxed || !url.SchemeIsHTTPOrHTTPS() || origin.opaque())) {
+    // A later unsupported navigation must clear the previous authorization.
+    // Synchronous initial about:blank/srcdoc documents have no such promise.
+    preload_code_cache::RecordServedPreloads(rfh, {});
+    return mojom::RendererStartupData::New();
+  }
   std::vector<preload_code_cache::ServedPreload> served;
   auto data = BuildInternal(rfh->GetBrowserContext(),
                             PreloadScript::ScriptType::kWebFrame, url, &origin,
                             scope, sandboxed ? &served : nullptr, sandboxed);
+  data->sandboxed_subframe_preloads = restricted_subframe;
+  if (restricted_subframe) {
+    data->sandboxed_subframe_preload_url = url.spec();
+    data->sandboxed_subframe_preload_origin = origin.Serialize();
+  }
 
   // The per-WebContents webPreferences.preload runs last. May be absent for a
   // WebContents that never went through a BrowserWindow/webContents
   // constructor (extension pages, devtools); such a WebContents has no per-WC
   // preload but still gets session preloads + env.
-  auto* web_prefs = WebContentsPreferences::From(web_contents);
   std::optional<base::FilePath> preload;
-  if (web_prefs)
+  // The restricted opt-in only extends Session-registered, URL-filtered
+  // scripts. It must not broaden a window's ordinary privileged preload.
+  if (web_prefs && !restricted_subframe)
     preload = web_prefs->GetPreloadPath();
   if (preload && preload->IsAbsolute()) {
     data->preload_scripts.push_back(ReadPreloadScript(

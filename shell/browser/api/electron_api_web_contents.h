@@ -218,6 +218,7 @@ class WebContents final : public gin::Wrappable<WebContents>,
 
   // BackgroundThrottlingSource
   bool GetBackgroundThrottling() const override;
+  bool GetSandboxedSubframePreloads() const;
 
   void SetBackgroundThrottling(bool allowed);
   int32_t GetProcessID() const;

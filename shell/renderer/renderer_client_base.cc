@@ -241,6 +241,27 @@ void RendererClientBase::BindProcess(v8::Isolate* isolate,
   process->SetReadOnly("contextId", context_id);
 }
 
+bool RendererClientBase::HasSandboxedSubframePreloads(
+    content::RenderFrame* render_frame) const {
+  if (render_frame->IsMainFrame())
+    return false;
+  const auto document = render_frame->GetWebFrame()->GetDocument();
+  const GURL document_url(document.Url());
+  const auto origin = document.GetSecurityOrigin();
+  // Renderer-synchronous blank/srcdoc commits may not get a browser startup
+  // message. They must not reuse a previous HTTP document's authorization.
+  if (!document_url.SchemeIsHTTPOrHTTPS() || origin.IsOpaque())
+    return false;
+  auto* service = ElectronApiServiceImpl::Get(render_frame);
+  return service && service->startup_data() &&
+         service->startup_data()->sandboxed_subframe_preloads &&
+         service->startup_data()->sandboxed_subframe_preload_url ==
+             document_url.spec() &&
+         service->startup_data()->sandboxed_subframe_preload_origin ==
+             origin.ToString().Utf8() &&
+         !service->startup_data()->preload_scripts.empty();
+}
+
 bool RendererClientBase::ShouldLoadPreload(
     v8::Isolate* const isolate,
     v8::Local<v8::Context> context,
@@ -251,7 +272,8 @@ bool RendererClientBase::ShouldLoadPreload(
       IsDevTools(render_frame) || IsDevToolsExtension(render_frame);
   bool allow_node_in_sub_frames = prefs.node_integration_in_sub_frames;
 
-  return (is_main_frame || is_devtools || allow_node_in_sub_frames) &&
+  return (is_main_frame || is_devtools || allow_node_in_sub_frames ||
+          HasSandboxedSubframePreloads(render_frame)) &&
          !IsWebViewFrame(isolate, context, render_frame);
 }
 
@@ -460,7 +482,8 @@ void RendererClientBase::DidClearWindowObject(
   // injects into (see ShouldLoadPreload()); leave every other frame alone.
   const auto& prefs = render_frame->GetBlinkPreferences();
   if ((render_frame->IsMainFrame() || prefs.node_integration_in_sub_frames ||
-       IsDevTools(render_frame) || IsDevToolsExtension(render_frame)) &&
+       HasSandboxedSubframePreloads(render_frame) || IsDevTools(render_frame) ||
+       IsDevToolsExtension(render_frame)) &&
       HasScriptsToInject(render_frame)) {
     blink::WebLocalFrame* web_frame = render_frame->GetWebFrame();
     v8::HandleScope handle_scope(

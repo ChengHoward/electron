@@ -17,6 +17,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/media_stream_request.h"
 #include "electron/shell/browser/session_environment.h"
+#include "electron/shell/browser/session_hardware_profile.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/cpp/url_loader_factory_builder.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -114,6 +115,9 @@ class ElectronBrowserContext : public content::BrowserContext {
   std::string GetAcceptLanguageOverride() const;
   const std::optional<SessionEnvironment>& environment() const {
     return environment_;
+  }
+  const std::optional<SessionHardwareProfile>& hardware_profile() const {
+    return hardware_profile_;
   }
   const std::optional<std::string>& webrtc_ip_handling_policy() const {
     return webrtc_ip_handling_policy_;
@@ -225,6 +229,7 @@ class ElectronBrowserContext : public content::BrowserContext {
                          bool in_memory,
                          base::DictValue options,
                          std::optional<SessionEnvironment> environment,
+                         std::optional<SessionHardwareProfile> hardware_profile,
                          std::optional<std::string> webrtc_ip_handling_policy);
 
   ElectronBrowserContext(base::FilePath partition, base::DictValue options);
@@ -261,6 +266,7 @@ class ElectronBrowserContext : public content::BrowserContext {
 
   std::optional<std::string> user_agent_;
   const std::optional<SessionEnvironment> environment_;
+  const std::optional<SessionHardwareProfile> hardware_profile_;
   const std::optional<std::string> webrtc_ip_handling_policy_;
   std::string navigator_platform_override_;
   bool hide_chrome_ = false;

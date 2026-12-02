@@ -32,6 +32,8 @@ The `session` module has the following methods:
   * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
     Immutable runtime environment. Must be supplied on the first creation of the
     Session; all three environment fields are required.
+  * `hardwareProfile` [SessionHardwareProfile](structures/session-hardware-profile.md) (optional) -
+    Immutable reported hardware test profile, supplied on first Session creation.
   * `webRTCIPHandlingPolicy` string (optional) - Immutable default for new
     WebContents in this Session. Can be `default`,
     `default_public_interface_only`, `default_public_and_private_interfaces` or
@@ -73,6 +75,8 @@ throwing getter preserves its original exception.
   * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
     Immutable runtime environment with the same creation and reuse rules as
     `session.fromPartition`.
+  * `hardwareProfile` [SessionHardwareProfile](structures/session-hardware-profile.md) (optional) -
+    Immutable reported hardware test profile with the same creation and reuse rules.
   * `webRTCIPHandlingPolicy` string (optional) - Immutable default for new
     WebContents. Can be `default`, `default_public_interface_only`,
     `default_public_and_private_interfaces` or `disable_non_proxied_udp`, with the
@@ -1625,6 +1629,13 @@ will be temporary.
 #### `ses.getUserAgent()`
 
 Returns `string` - The user agent for this session.
+
+#### `ses.getHardwareProfile()`
+
+Returns `SessionHardwareProfile | null` - A new
+[SessionHardwareProfile](structures/session-hardware-profile.md) snapshot, or
+`null` when no reported hardware override was supplied. Mutating the returned
+object does not change the Session. There is no setter.
 
 #### `ses.getEnvironment()`
 

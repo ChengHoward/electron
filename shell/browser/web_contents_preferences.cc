@@ -26,6 +26,7 @@
 #include "shell/common/color_util.h"
 #include "shell/common/gin_converters/value_converter.h"
 #include "shell/common/gin_helper/dictionary.h"
+#include "shell/common/gin_helper/error_thrower.h"
 #include "shell/common/options_switches.h"
 #include "shell/common/process_util.h"
 #include "third_party/blink/public/common/switches.h"
@@ -78,6 +79,52 @@ struct Converter<blink::mojom::V8CacheOptions> {
 namespace electron {
 
 namespace {
+bool ReadOwnOptionalBoolean(const gin_helper::Dictionary& dictionary,
+                            const char* name,
+                            std::optional<bool>* value,
+                            std::string* error) {
+  auto* isolate = dictionary.isolate();
+  auto context = isolate->GetCurrentContext();
+  auto object = dictionary.GetHandle();
+  auto key = gin::StringToV8(isolate, name);
+  v8::Local<v8::Value> descriptor;
+  if (!object->GetOwnPropertyDescriptor(context, key).ToLocal(&descriptor))
+    return false;
+  if (descriptor->IsUndefined()) {
+    bool inherited = false;
+    if (!object->Has(context, key).To(&inherited))
+      return false;
+    if (inherited) {
+      *error = std::string(name) + " must be an own data property";
+      return false;
+    }
+    *value = std::nullopt;
+    return true;
+  }
+  auto properties = descriptor.As<v8::Object>();
+  bool has_value = false;
+  const auto value_key = gin::StringToV8(isolate, "value");
+  if (!properties->HasOwnProperty(context, value_key).To(&has_value))
+    return false;
+  if (!has_value) {
+    *error = std::string(name) + " must be an own boolean data property";
+    return false;
+  }
+  v8::Local<v8::Value> raw;
+  if (!properties->Get(context, value_key).ToLocal(&raw))
+    return false;
+  if (raw->IsUndefined()) {
+    *value = std::nullopt;
+    return true;
+  }
+  if (!raw->IsBoolean()) {
+    *error = std::string(name) + " must be a boolean";
+    return false;
+  }
+  *value = raw->IsTrue();
+  return true;
+}
+
 bool IsReservedSessionEnvironmentArgument(std::string_view argument) {
   if (argument.empty() || (argument.front() != '-' && argument.front() != '/'))
     return false;
@@ -88,7 +135,13 @@ bool IsReservedSessionEnvironmentArgument(std::string_view argument) {
          base::EqualsCaseInsensitiveASCII(
              argument, blink::switches::kSessionEnvironmentLanguages) ||
          base::EqualsCaseInsensitiveASCII(
-             argument, blink::switches::kSessionEnvironmentTimezone);
+             argument, blink::switches::kSessionEnvironmentTimezone) ||
+         base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionHardwareConcurrency) ||
+         base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionDeviceMemory) ||
+         base::EqualsCaseInsensitiveASCII(
+             argument, blink::switches::kSessionMaxTouchPoints);
 }
 
 std::vector<WebContentsPreferences*>& Instances() {
@@ -192,6 +245,7 @@ WebContentsPreferences::WebContentsPreferences(
     : content::WebContentsUserData<WebContentsPreferences>(*web_contents),
       web_contents_(web_contents) {
   Instances().push_back(this);
+  Clear();
   SetFromDictionary(web_preferences);
 
   // If this is a <webview> tag, and the embedder is offscreen-rendered, then
@@ -216,6 +270,7 @@ void WebContentsPreferences::Clear() {
   renderer_ = RendererProcessPreferences();
   node_integration_ = false;
   node_integration_in_worker_ = false;
+  sandboxed_subframe_preloads_ = false;
   disable_html_fullscreen_window_resize_ = false;
   webview_tag_ = false;
   context_isolation_ = true;
@@ -257,6 +312,12 @@ void WebContentsPreferences::Clear() {
 
 void WebContentsPreferences::SetFromDictionary(
     const gin_helper::Dictionary& web_preferences) {
+  std::string error;
+  if (!ValidateSandboxedSubframePreloads(web_preferences, &error)) {
+    if (!error.empty())
+      gin_helper::ErrorThrower(web_preferences.isolate()).ThrowTypeError(error);
+    return;
+  }
   Clear();
 
   renderer_ = RendererProcessPreferences::From(web_preferences);
@@ -268,6 +329,17 @@ void WebContentsPreferences::SetFromDictionary(
                       &disable_html_fullscreen_window_resize_);
   web_preferences.Get(options::kWebviewTag, &webview_tag_);
   web_preferences.Get(options::kContextIsolation, &context_isolation_);
+  std::optional<bool> sandboxed_subframe_preloads;
+  std::string subframe_preload_error;
+  const bool subframe_option_valid = ReadOwnOptionalBoolean(
+      web_preferences, "sandboxedSubframePreloads",
+      &sandboxed_subframe_preloads, &subframe_preload_error);
+  // Factories reject invalid options before allocating a WebContents. Keep the
+  // actual privilege gate tied to the resolved security settings as well.
+  sandboxed_subframe_preloads_ =
+      subframe_option_valid && sandboxed_subframe_preloads.value_or(false) &&
+      renderer_.sandboxed && context_isolation_ && !node_integration_ &&
+      !node_integration_in_worker_ && !renderer_.node_integration_in_sub_frames;
   web_preferences.Get(options::kJavaScript, &javascript_);
   web_preferences.Get(options::kImages, &images_);
   web_preferences.Get(options::kTextAreasAreResizable,
@@ -395,6 +467,45 @@ bool WebContentsPreferences::IsSandboxed(
 }
 
 // static
+bool WebContentsPreferences::ValidateSandboxedSubframePreloads(
+    const gin_helper::Dictionary& web_preferences,
+    std::string* error) {
+  std::optional<bool> enabled;
+  if (!ReadOwnOptionalBoolean(web_preferences, "sandboxedSubframePreloads",
+                              &enabled, error))
+    return false;
+  if (!enabled.value_or(false))
+    return true;
+  if (web_preferences.GetHandle()->IsProxy()) {
+    *error = "sandboxedSubframePreloads requires plain boolean data options";
+    return false;
+  }
+  for (const char* name : {options::kSandbox, options::kContextIsolation}) {
+    std::optional<bool> flag;
+    if (!ReadOwnOptionalBoolean(web_preferences, name, &flag, error))
+      return false;
+    if (flag != true) {
+      *error =
+          std::string("sandboxedSubframePreloads requires ") + name + ": true";
+      return false;
+    }
+  }
+  for (const char* name :
+       {options::kNodeIntegration, options::kNodeIntegrationInSubFrames,
+        options::kNodeIntegrationInWorker}) {
+    std::optional<bool> flag;
+    if (!ReadOwnOptionalBoolean(web_preferences, name, &flag, error))
+      return false;
+    if (flag.value_or(false)) {
+      *error =
+          std::string("sandboxedSubframePreloads requires ") + name + ": false";
+      return false;
+    }
+  }
+  return true;
+}
+
+// static
 bool WebContentsPreferences::ShouldUseSandbox(
     content::WebContents* web_contents) {
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
@@ -425,6 +536,7 @@ void WebContentsPreferences::SaveLastPreferences() {
            renderer_.node_integration_in_sub_frames);
   dict.Set(options::kSandbox, IsSandboxed());
   dict.Set(options::kContextIsolation, context_isolation_);
+  dict.Set("sandboxedSubframePreloads", sandboxed_subframe_preloads_);
   dict.Set(options::kJavaScript, javascript_);
   dict.Set(options::kWebviewTag, webview_tag_);
   dict.Set("disablePopups", disable_popups_);

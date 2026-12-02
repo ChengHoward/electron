@@ -108,6 +108,7 @@ class RendererClientBase : public content::ContentRendererClient
   bool ShouldLoadPreload(v8::Isolate* isolate,
                          v8::Local<v8::Context> context,
                          content::RenderFrame* render_frame) const;
+  bool HasSandboxedSubframePreloads(content::RenderFrame* render_frame) const;
 
 #if BUILDFLAG(ENABLE_BUILTIN_SPELLCHECKER)
   SpellCheck* GetSpellCheck() { return spellcheck_.get(); }

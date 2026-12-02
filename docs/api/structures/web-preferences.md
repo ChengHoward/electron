@@ -12,6 +12,21 @@
   enabling Node.js support in sub-frames such as iframes and child windows. All your preloads will load for
   every iframe, you can use `process.isMainFrame` to determine if you are
   in the main frame or not.
+* `sandboxedSubframePreloads` boolean (optional) - Enables Session-registered
+  `type: 'frame'` preloads in navigated HTTP(S) subframes, including out-of-process
+  iframes, without enabling Node.js in those pages. Default is `false`.
+  Requires explicit `sandbox: true` and `contextIsolation: true`, with
+  `nodeIntegration`, `nodeIntegrationInWorker` and `nodeIntegrationInSubFrames`
+  omitted or `false`. These options must be own boolean data properties;
+  incompatible values, inherited options, accessors and proxy objects are rejected
+  when this opt-in is enabled. URL filters on registered scripts still apply.
+  A window's ordinary `preload` is not extended to subframes by this option.
+  Only committed HTTP(S) documents with a non-opaque origin are supported;
+  initial `about:blank`, `srcdoc`, `data:`, `blob:` and opaque-origin documents
+  do not receive these scripts. Applications requiring those documents must
+  explicitly reject that workflow or keep their separately reviewed legacy path.
+  This controls preload API isolation and does not prove that the OS-level
+  sandbox is available in the deployment environment.
 * `preload` string (optional) - Specifies a script that will be loaded before other
   scripts run in the page. This script will always have access to node APIs
   no matter whether node integration is turned on or off. The value should

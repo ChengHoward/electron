@@ -202,7 +202,8 @@ void ElectronRenderFrameObserver::DidInstallConditionalFeatures(
 
   bool should_create_isolated_context =
       use_context_isolation && is_main_world &&
-      (is_main_frame || allow_node_in_sub_frames) &&
+      (is_main_frame || allow_node_in_sub_frames ||
+       renderer_client_->HasSandboxedSubframePreloads(render_frame_)) &&
       renderer_client_->HasScriptsToInject(render_frame_);
 
   if (should_create_isolated_context) {
@@ -291,7 +292,8 @@ bool ElectronRenderFrameObserver::ShouldNotifyClient(int world_id) const {
     return false;
 
   if (prefs.context_isolation &&
-      (render_frame_->IsMainFrame() || prefs.node_integration_in_sub_frames))
+      (render_frame_->IsMainFrame() || prefs.node_integration_in_sub_frames ||
+       renderer_client_->HasSandboxedSubframePreloads(render_frame_)))
     return is_isolated_world(world_id);
 
   return is_main_world(world_id);
