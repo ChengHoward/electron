@@ -80,7 +80,7 @@ namespace electron {
 
 namespace {
 bool ReadOwnOptionalBoolean(const gin_helper::Dictionary& dictionary,
-                            const char* name,
+                            std::string_view name,
                             std::optional<bool>* value,
                             std::string* error) {
   auto* isolate = dictionary.isolate();
@@ -480,25 +480,25 @@ bool WebContentsPreferences::ValidateSandboxedSubframePreloads(
     *error = "sandboxedSubframePreloads requires plain boolean data options";
     return false;
   }
-  for (const char* name : {options::kSandbox, options::kContextIsolation}) {
+  for (const auto name : {options::kSandbox, options::kContextIsolation}) {
     std::optional<bool> flag;
     if (!ReadOwnOptionalBoolean(web_preferences, name, &flag, error))
       return false;
     if (flag != true) {
-      *error =
-          std::string("sandboxedSubframePreloads requires ") + name + ": true";
+      *error = std::string("sandboxedSubframePreloads requires ") +
+               std::string(name) + ": true";
       return false;
     }
   }
-  for (const char* name :
+  for (const auto name :
        {options::kNodeIntegration, options::kNodeIntegrationInSubFrames,
         options::kNodeIntegrationInWorker}) {
     std::optional<bool> flag;
     if (!ReadOwnOptionalBoolean(web_preferences, name, &flag, error))
       return false;
     if (flag.value_or(false)) {
-      *error =
-          std::string("sandboxedSubframePreloads requires ") + name + ": false";
+      *error = std::string("sandboxedSubframePreloads requires ") +
+               std::string(name) + ": false";
       return false;
     }
   }
