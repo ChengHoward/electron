@@ -243,23 +243,32 @@ void RendererClientBase::BindProcess(v8::Isolate* isolate,
 
 bool RendererClientBase::HasSandboxedSubframePreloads(
     content::RenderFrame* render_frame) const {
-  if (render_frame->IsMainFrame())
+  if (!render_frame || render_frame->IsMainFrame())
     return false;
-  const auto document = render_frame->GetWebFrame()->GetDocument();
+  auto* service = ElectronApiServiceImpl::Get(render_frame);
+  if (!service || !service->startup_data())
+    return false;
+  const auto& data = service->startup_data();
+  if (!data->sandboxed_subframe_preloads || data->preload_scripts.empty())
+    return false;
+
+  // Script contexts are also released after their document or execution
+  // context has been cleared. Unconfigured frames must not inspect either.
+  auto* web_frame = render_frame->GetWebFrame();
+  if (!web_frame)
+    return false;
+  const auto document = web_frame->GetDocument();
+  if (document.IsNull())
+    return false;
   const GURL document_url(document.Url());
   const auto origin = document.GetSecurityOrigin();
   // Renderer-synchronous blank/srcdoc commits may not get a browser startup
   // message. They must not reuse a previous HTTP document's authorization.
-  if (!document_url.SchemeIsHTTPOrHTTPS() || origin.IsOpaque())
+  if (!document_url.SchemeIsHTTPOrHTTPS() || origin.IsNull() ||
+      origin.IsOpaque())
     return false;
-  auto* service = ElectronApiServiceImpl::Get(render_frame);
-  return service && service->startup_data() &&
-         service->startup_data()->sandboxed_subframe_preloads &&
-         service->startup_data()->sandboxed_subframe_preload_url ==
-             document_url.spec() &&
-         service->startup_data()->sandboxed_subframe_preload_origin ==
-             origin.ToString().Utf8() &&
-         !service->startup_data()->preload_scripts.empty();
+  return data->sandboxed_subframe_preload_url == document_url.spec() &&
+         data->sandboxed_subframe_preload_origin == origin.ToString().Utf8();
 }
 
 bool RendererClientBase::ShouldLoadPreload(
