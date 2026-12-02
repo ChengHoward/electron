@@ -32,6 +32,10 @@ The `session` module has the following methods:
   * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
     Immutable runtime environment. Must be supplied on the first creation of the
     Session; all three environment fields are required.
+  * `webRTCIPHandlingPolicy` string (optional) - Immutable default for new
+    WebContents in this Session. Can be `default`,
+    `default_public_interface_only`, `default_public_and_private_interfaces` or
+    `disable_non_proxied_udp`. Omission leaves the native default unchanged.
 
 Returns `Session` - A session instance from `partition` string. When there is an existing
 `Session` with the same `partition`, it will be returned; otherwise a new
@@ -51,6 +55,15 @@ normalized environment. A different environment, or adding an environment to
 an existing unconfigured Session, throws. Environment validation occurs before
 creating the Session or starting any renderer or service worker.
 
+`webRTCIPHandlingPolicy` is independent of `environment` and must be supplied on
+the first creation of the Session. An existing Session can be retrieved with no
+policy or with the same policy. Supplying a different policy, or adding a policy
+to an existing unconfigured Session, throws without changing that Session.
+The option must be an own property with one of the four exact string values;
+an own `undefined` value is equivalent to omission. Invalid input is rejected
+before a Session is created. Each supported option getter is read once, and a
+throwing getter preserves its original exception.
+
 ### `session.fromPath(path[, options])`
 
 * `path` string
@@ -60,6 +73,10 @@ creating the Session or starting any renderer or service worker.
   * `environment` [SessionEnvironment](structures/session-environment.md) (optional) -
     Immutable runtime environment with the same creation and reuse rules as
     `session.fromPartition`.
+  * `webRTCIPHandlingPolicy` string (optional) - Immutable default for new
+    WebContents. Can be `default`, `default_public_interface_only`,
+    `default_public_and_private_interfaces` or `disable_non_proxied_udp`, with the
+    same validation and reuse rules as `session.fromPartition`.
 
 Returns `Session` - A session instance from the absolute path as specified by the `path`
 string. When there is an existing `Session` with the same absolute path, it
@@ -1627,6 +1644,43 @@ const ses = session.fromPartition('environment-example', {
 })
 console.log(ses.getEnvironment())
 ```
+
+#### `ses.getWebRTCIPHandlingPolicy()`
+
+Returns `WebRTCIPHandlingPolicy | null` - The configured Session default, or
+`null` when no override was supplied. `WebRTCIPHandlingPolicy` is one of
+`default`, `default_public_interface_only`,
+`default_public_and_private_interfaces` and `disable_non_proxied_udp`.
+
+The default is applied to new WebContents, including popup windows and their
+out-of-process frames, before document scripts can create a peer connection.
+Navigation and renderer recreation preserve it. The existing
+[`contents.setWebRTCIPHandlingPolicy(policy)`](web-contents.md#contentssetwebrtciphandlingpolicypolicy)
+can explicitly override one WebContents; this does not change the Session or
+other WebContents, and preference refreshes do not reset that override.
+
+The configuration is immutable for this Session's lifetime. It is not saved as
+a preference: supply it again when creating a persistent Session after an app
+restart. A `null` result describes the Session configuration and does not prove
+any particular ICE candidate or network routing behavior.
+
+```js
+const { session, BrowserWindow } = require('electron')
+
+const ses = session.fromPartition('restricted-rtc', {
+  webRTCIPHandlingPolicy: 'disable_non_proxied_udp'
+})
+const win = new BrowserWindow({ webPreferences: { session: ses } })
+console.log(ses.getWebRTCIPHandlingPolicy()) // 'disable_non_proxied_udp'
+console.log(win.webContents.getWebRTCIPHandlingPolicy()) // same default
+```
+
+`disable_non_proxied_udp` uses Chromium's existing WebRTC routing policy. It
+limits non-proxied UDP; it does not promise that every WebRTC connection uses an
+HTTP proxy, replace ICE addresses, grant media permissions, or guarantee media
+connectivity. Validate actual STUN/TURN traffic for the deployment. This API
+does not inspect or rewrite existing peer connections or configure unrelated
+network APIs.
 
 #### `ses.setSSLConfig(config)`
 

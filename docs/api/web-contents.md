@@ -2686,6 +2686,13 @@ Setting the WebRTC IP handling policy allows you to control which IPs are
 exposed via WebRTC. See [BrowserLeaks](https://browserleaks.com/webrtc) for
 more details.
 
+A Session created with a `webRTCIPHandlingPolicy` option supplies the initial
+default for new WebContents. Calling this method explicitly overrides only this
+WebContents, including when `policy` already equals its effective value. The
+override survives navigation and preference refreshes; it does not change the
+Session default or other WebContents. See
+[`ses.getWebRTCIPHandlingPolicy()`](session.md#sesgetwebrtciphandlingpolicy).
+
 #### `contents.getWebRTCUDPPortRange()`
 
 Returns `Object`:

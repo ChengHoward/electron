@@ -115,6 +115,9 @@ class ElectronBrowserContext : public content::BrowserContext {
   const std::optional<SessionEnvironment>& environment() const {
     return environment_;
   }
+  const std::optional<std::string>& webrtc_ip_handling_policy() const {
+    return webrtc_ip_handling_policy_;
+  }
   bool can_use_http_cache() const { return use_cache_; }
   int max_cache_size() const { return max_cache_size_; }
   ResolveProxyHelper* GetResolveProxyHelper();
@@ -221,7 +224,8 @@ class ElectronBrowserContext : public content::BrowserContext {
   ElectronBrowserContext(const PartitionOrPath partition_location,
                          bool in_memory,
                          base::DictValue options,
-                         std::optional<SessionEnvironment> environment);
+                         std::optional<SessionEnvironment> environment,
+                         std::optional<std::string> webrtc_ip_handling_policy);
 
   ElectronBrowserContext(base::FilePath partition, base::DictValue options);
 
@@ -257,6 +261,7 @@ class ElectronBrowserContext : public content::BrowserContext {
 
   std::optional<std::string> user_agent_;
   const std::optional<SessionEnvironment> environment_;
+  const std::optional<std::string> webrtc_ip_handling_policy_;
   std::string navigator_platform_override_;
   bool hide_chrome_ = false;
   bool user_agent_metadata_disabled_ = false;

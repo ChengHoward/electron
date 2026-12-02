@@ -171,6 +171,10 @@ class WebContents final : public gin::Wrappable<WebContents>,
   // Get the api::WebContents associated with |web_contents|. Returns nullptr
   // if there is no associated wrapper.
   static WebContents* From(content::WebContents* web_contents);
+  // Apply an immutable Session default before a renderer can create an RTC
+  // connection, without replacing an explicit per-WebContents API override.
+  static void ApplySessionWebRTCIPHandlingPolicy(
+      content::WebContents* web_contents);
   static WebContents* FromID(int32_t id);
   static std::vector<cppgc::Persistent<WebContents>> GetWebContentsList();
   // Prefers a focused <webview> guest over its embedder.
@@ -990,6 +994,7 @@ class WebContents final : public gin::Wrappable<WebContents>,
   base::ScopedClosureRunner agent_input_capture_;
 
   bool ignore_menu_shortcuts_ = false;
+  bool has_webrtc_ip_handling_policy_override_ = false;
 
   // Kept by JS while 'console-message' has listeners.
   bool console_message_observed_ = false;

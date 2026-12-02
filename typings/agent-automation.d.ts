@@ -21,6 +21,8 @@ declare namespace Electron {
   interface KeyEvent {
     target?: AgentTarget;
   }
+  type WebRTCIPHandlingPolicy = 'default' | 'default_public_interface_only' |
+    'default_public_and_private_interfaces' | 'disable_non_proxied_udp';
   interface TouchEvent {
     target?: AgentTarget;
     type: string;
@@ -184,6 +186,7 @@ declare namespace Electron {
   }
 
   namespace Common {
+    type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;
     type ClickElementOptions = Electron.ClickElementOptions;
@@ -202,6 +205,7 @@ declare namespace Electron {
   }
 
   namespace Main {
+    type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;
     type ClickElementOptions = Electron.ClickElementOptions;
@@ -220,6 +224,7 @@ declare namespace Electron {
   }
 
   namespace CrossProcessExports {
+    type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;
     type ClickElementOptions = Electron.ClickElementOptions;

@@ -83,6 +83,7 @@
 #include "shell/common/options_switches.h"
 #include "shell/common/thread_restrictions.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 #include "third_party/blink/public/mojom/media/capture_handle_config.mojom.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 
@@ -123,6 +124,28 @@ using content::BrowserThread;
 namespace electron {
 
 namespace {
+
+bool ParseWebRTCIPHandlingPolicy(const base::DictValue& options,
+                                 std::optional<std::string>* policy,
+                                 std::string* error) {
+  policy->reset();
+  const auto* value = options.Find("webRTCIPHandlingPolicy");
+  if (!value)
+    return true;
+  const auto* name = value->GetIfString();
+  if (!name ||
+      (*name != blink::kWebRTCIPHandlingDefault &&
+       *name != blink::kWebRTCIPHandlingDefaultPublicInterfaceOnly &&
+       *name != blink::kWebRTCIPHandlingDefaultPublicAndPrivateInterfaces &&
+       *name != blink::kWebRTCIPHandlingDisableNonProxiedUdp)) {
+    *error =
+        "webRTCIPHandlingPolicy must be a supported WebRTC IP handling "
+        "policy";
+    return false;
+  }
+  *policy = *name;
+  return true;
+}
 
 // Copied from chrome/browser/media/webrtc/desktop_capture_devices_util.cc.
 media::mojom::CaptureHandlePtr CreateCaptureHandle(
@@ -382,11 +405,13 @@ ElectronBrowserContext::ElectronBrowserContext(
     const PartitionOrPath partition_location,
     bool in_memory,
     base::DictValue options,
-    std::optional<SessionEnvironment> environment)
+    std::optional<SessionEnvironment> environment,
+    std::optional<std::string> webrtc_ip_handling_policy)
     : in_memory_pref_store_(new ValueMapPrefStore),
       storage_policy_(base::MakeRefCounted<SpecialStoragePolicy>()),
       protocol_registry_(base::WrapUnique(new ProtocolRegistry(this))),
       environment_(std::move(environment)),
+      webrtc_ip_handling_policy_(std::move(webrtc_ip_handling_policy)),
       in_memory_(in_memory),
       ssl_config_(network::mojom::SSLConfig::New()) {
   // Read options.
@@ -1332,15 +1357,23 @@ ElectronBrowserContext* ElectronBrowserContext::From(
   std::optional<SessionEnvironment> environment;
   if (!ParseSessionEnvironment(options, &environment, error))
     return nullptr;
+  std::optional<std::string> webrtc_ip_handling_policy;
+  if (!ParseWebRTCIPHandlingPolicy(options, &webrtc_ip_handling_policy, error))
+    return nullptr;
   auto& context = ContextMap()[PartitionKey(partition, in_memory)];
   if (context && environment && context->environment_ != environment) {
     *error = "Session environment is frozen; use a new partition";
     return nullptr;
   }
+  if (context && webrtc_ip_handling_policy &&
+      context->webrtc_ip_handling_policy_ != webrtc_ip_handling_policy) {
+    *error = "Session webRTCIPHandlingPolicy is frozen; use a new partition";
+    return nullptr;
+  }
   if (!context) {
-    context.reset(new ElectronBrowserContext{std::cref(partition), in_memory,
-                                             std::move(options),
-                                             std::move(environment)});
+    context.reset(new ElectronBrowserContext{
+        std::cref(partition), in_memory, std::move(options),
+        std::move(environment), std::move(webrtc_ip_handling_policy)});
   }
   return context.get();
 }
@@ -1362,14 +1395,23 @@ ElectronBrowserContext* ElectronBrowserContext::FromPath(
   std::optional<SessionEnvironment> environment;
   if (!ParseSessionEnvironment(options, &environment, error))
     return nullptr;
+  std::optional<std::string> webrtc_ip_handling_policy;
+  if (!ParseWebRTCIPHandlingPolicy(options, &webrtc_ip_handling_policy, error))
+    return nullptr;
   auto& context = ContextMap()[PartitionKey(path)];
   if (context && environment && context->environment_ != environment) {
     *error = "Session environment is frozen; use a new path";
     return nullptr;
   }
+  if (context && webrtc_ip_handling_policy &&
+      context->webrtc_ip_handling_policy_ != webrtc_ip_handling_policy) {
+    *error = "Session webRTCIPHandlingPolicy is frozen; use a new path";
+    return nullptr;
+  }
   if (!context) {
     context.reset(new ElectronBrowserContext{
-        std::cref(path), false, std::move(options), std::move(environment)});
+        std::cref(path), false, std::move(options), std::move(environment),
+        std::move(webrtc_ip_handling_policy)});
   }
   return context.get();
 }

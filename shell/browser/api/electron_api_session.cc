@@ -1139,6 +1139,11 @@ base::Value Session::GetEnvironment() const {
   return environment ? base::Value(environment->ToValue()) : base::Value();
 }
 
+base::Value Session::GetWebRTCIPHandlingPolicy() const {
+  const auto& policy = browser_context_->webrtc_ip_handling_policy();
+  return policy ? base::Value(*policy) : base::Value();
+}
+
 void Session::SetSSLConfig(network::mojom::SSLConfigPtr config) {
   browser_context_->SetSSLConfig(std::move(config));
 }
@@ -1966,6 +1971,8 @@ void Session::FillObjectTemplate(v8::Isolate* isolate,
       .SetMethod<&Session::IsPersistent>("isPersistent")
       .SetMethod<&Session::SetUserAgent>("setUserAgent")
       .SetMethod<&Session::GetEnvironment>("getEnvironment")
+      .SetMethod<&Session::GetWebRTCIPHandlingPolicy>(
+          "getWebRTCIPHandlingPolicy")
       .SetMethod<&Session::GetUserAgent>("getUserAgent")
       .SetMethod<&Session::SetSSLConfig>("setSSLConfig")
       .SetMethod<&Session::GetBlobData>("getBlobData")
@@ -2196,6 +2203,36 @@ bool ReadSessionOptions(gin::Arguments* args, base::DictValue* options) {
         snapshot.Set(field, std::move(language_values));
       }
       options->Set("environment", std::move(snapshot));
+    }
+  }
+
+  const auto policy_key = gin::StringToV8(isolate, "webRTCIPHandlingPolicy");
+  bool owns_policy;
+  if (!object->HasOwnProperty(context, policy_key).To(&owns_policy))
+    return false;
+  if (!owns_policy) {
+    bool has_policy;
+    if (!object->Has(context, policy_key).To(&has_policy))
+      return false;
+    if (has_policy) {
+      args->ThrowTypeError(
+          "webRTCIPHandlingPolicy must be an own property of Session options");
+      return false;
+    }
+  } else {
+    v8::Local<v8::Value> raw_policy;
+    if (!object->Get(context, policy_key).ToLocal(&raw_policy))
+      return false;  // Preserve a throwing getter's original exception.
+    // An own undefined property is equivalent to omission. Never coerce values
+    // through V8ValueConverter, which can silently discard unsupported types.
+    if (!raw_policy->IsUndefined()) {
+      std::string policy;
+      if (!raw_policy->IsString() ||
+          !gin::ConvertFromV8(isolate, raw_policy, &policy)) {
+        args->ThrowTypeError("webRTCIPHandlingPolicy must be a string");
+        return false;
+      }
+      options->Set("webRTCIPHandlingPolicy", std::move(policy));
     }
   }
 

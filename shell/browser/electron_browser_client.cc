@@ -555,6 +555,9 @@ void ElectronBrowserClient::OverrideWebPreferences(
   if (context->environment())
     renderer_prefs->accept_languages =
         context->environment()->AcceptLanguages();
+  // This also covers popup/OOPIF preference creation before the JS wrapper is
+  // adopted, and keeps explicit WebContents API overrides across refreshes.
+  api::WebContents::ApplySessionWebRTCIPHandlingPolicy(web_contents);
 }
 
 bool ElectronBrowserClient::WebPreferencesNeedUpdateForColorRelatedStateChanges(

@@ -11,6 +11,7 @@
     "electron/main.ts",
     "electron/input-sequence.ts",
     "electron/session-environment.ts",
+    "electron/session-webrtc-policy.ts",
     "electron/file-input.ts",
     "electron/public-api-contract.ts",
     "electron/renderer.ts",

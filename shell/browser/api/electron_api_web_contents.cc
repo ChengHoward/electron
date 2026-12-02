@@ -1712,6 +1712,7 @@ WebContents::WebContents(v8::Isolate* isolate,
 {
   native_lifecycle_ = std::make_unique<NativeLifecycle>(this);
   Observe(web_contents);
+  ApplySessionWebRTCIPHandlingPolicy(web_contents);
 
   // A Type::kRemote WebContents returns from InitWithExtensionView() before the
   // funnel below, so it takes its caret browsing reference here instead.
@@ -2072,6 +2073,7 @@ void WebContents::InitWithWebContents(
     std::unique_ptr<content::WebContents> web_contents,
     ElectronBrowserContext* browser_context,
     bool is_guest) {
+  ApplySessionWebRTCIPHandlingPolicy(web_contents.get());
   web_contents->SetDelegate(native_lifecycle_.get());
   // As the delegate we route permission checks through this helper, so every
   // adopted WebContents (including extension background pages) needs one.
@@ -4554,8 +4556,26 @@ const std::string WebContents::GetWebRTCIPHandlingPolicy() const {
       web_contents()->GetMutableRendererPrefs()->webrtc_ip_handling_policy);
 }
 
+// static
+void WebContents::ApplySessionWebRTCIPHandlingPolicy(
+    content::WebContents* web_contents) {
+  auto* api_contents = From(web_contents);
+  if (api_contents && api_contents->has_webrtc_ip_handling_policy_override_)
+    return;
+  auto* context =
+      static_cast<ElectronBrowserContext*>(web_contents->GetBrowserContext());
+  const auto& policy = context->webrtc_ip_handling_policy();
+  if (policy) {
+    web_contents->GetMutableRendererPrefs()->webrtc_ip_handling_policy =
+        blink::ToWebRTCIPHandlingPolicy(*policy);
+  }
+}
+
 void WebContents::SetWebRTCIPHandlingPolicy(
     const std::string& webrtc_ip_handling_policy) {
+  // Even setting the effective value explicitly detaches this WebContents from
+  // its Session default. Preference refreshes must not undo that choice.
+  has_webrtc_ip_handling_policy_override_ = true;
   if (GetWebRTCIPHandlingPolicy() == webrtc_ip_handling_policy)
     return;
   web_contents()->GetMutableRendererPrefs()->webrtc_ip_handling_policy =
