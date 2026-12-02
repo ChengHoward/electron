@@ -227,6 +227,10 @@ class WebContents final : public gin::Wrappable<WebContents>,
   v8::Local<v8::Value> Clone(v8::Isolate* isolate);
   // webContents.loadURL(url[, options]); see LoadURLPromises for the promise.
   v8::Local<v8::Promise> LoadURL(gin::Arguments* args, const std::string& url);
+  void StartResponseBodyObservation(gin::Arguments* args);
+  v8::Local<v8::Promise> ReadResponseBodyObservation(const std::string& id,
+                                                   gin::Arguments* args);
+  void CloseResponseBodyObservation(const std::string& id);
   void LoadURLWithParams(content::NavigationController::LoadURLParams params);
   // Navigate to |url| but serve a custom main-document response (no network for
   // the document). Does not accept LoadURL options; other WebContents are

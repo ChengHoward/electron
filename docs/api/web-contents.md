@@ -2773,6 +2773,53 @@ Takes a V8 heap snapshot and saves it to `filePath`.
 Returns `boolean` - whether or not this WebContents will throttle animations and timers
 when the page becomes backgrounded. This also affects the Page Visibility API.
 
+#### `contents.observeResponseBodies(options)`
+
+* `options` ResponseBodyObservationOptions
+
+Returns `ResponseBodyObserver` - A bounded, cancellable asynchronous iterator of
+response metadata, decoded body chunks and explicit completion/truncation events.
+It does not attach, detach or reserve `contents.debugger`, and is independent of
+existing `webRequest` listeners. Register it before the navigation when using
+`scope: 'next-navigation'`, so first-inline-script requests can be observed.
+
+```js
+const observer = contents.observeResponseBodies({
+  scope: 'next-navigation',
+  navigationUrl: 'https://example.test/page',
+  urls: ['https://example.test/api/*'],
+  methods: ['POST'],
+  mimeTypes: ['application/json'],
+  format: 'utf8'
+})
+try {
+  const consuming = (async () => {
+    for await (const event of observer) {
+      if (event.type === 'chunk') console.log(event.text)
+      if (event.type === 'response-end' && !event.complete) {
+        console.log('Incomplete observation:', event.reason)
+      }
+      if (event.type === 'response-end') break
+    }
+  })()
+  await contents.loadURL('https://example.test/page')
+  await consuming
+} finally { observer.close() }
+```
+
+This initial scope is HTTP(S) fetch/XHR requests from an authorized document's
+network URLLoaderFactory. It excludes worker-owned requests, browser `net` /
+Session.fetch, Node requests, WebSockets and downloads. Service-worker-generated
+or CacheStorage responses, renderer memory-cache hits and extension-replaced
+factories are not guaranteed to traverse this network observation point.
+It is not a general replacement for DevTools response-body inspection.
+
+Read the complete [options, document lifetime and capacity contract](../tutorial/response-body-observation.md).
+An incomplete/truncated capture must never be treated as a complete body.
+Closing, navigating away or overflowing the observer stops only its copy; it
+does not cancel or hold the page's request. A slow/non-reading consumer can
+lose its observation. The original consumer retains ordinary network backpressure.
+
 #### `contents.getSandboxedSubframePreloads()`
 
 Returns `boolean` - the validated `webPreferences.sandboxedSubframePreloads`

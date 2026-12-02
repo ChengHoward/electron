@@ -14,6 +14,7 @@
     "electron/session-webrtc-policy.ts",
     "electron/session-hardware-profile.ts",
     "electron/sandboxed-subframe-preloads.ts",
+    "electron/response-body-observation.ts",
     "electron/file-input.ts",
     "electron/public-api-contract.ts",
     "electron/renderer.ts",

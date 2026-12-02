@@ -99,7 +99,8 @@ void CreateURLLoaderFactoryGate(
     int frame_routing_id,
     mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
     mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
-    mojo::PendingRemote<network::mojom::URLLoaderFactory> interceptor);
+    mojo::PendingRemote<network::mojom::URLLoaderFactory> interceptor,
+    bool document_response_observation);
 
 }  // namespace electron
 

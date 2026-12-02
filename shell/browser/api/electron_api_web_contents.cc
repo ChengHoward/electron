@@ -149,6 +149,7 @@
 #include "shell/browser/microtasks_runner.h"
 #include "shell/browser/native_window.h"
 #include "shell/browser/net/navigation_response_override_registry.h"
+#include "shell/browser/net/response_body_observer.h"
 #include "shell/browser/osr/osr_render_widget_host_view.h"
 #include "shell/browser/osr/osr_web_contents_view.h"
 #include "shell/browser/renderer_startup_data.h"
@@ -2074,6 +2075,7 @@ void WebContents::InitWithWebContents(
     ElectronBrowserContext* browser_context,
     bool is_guest) {
   ApplySessionWebRTCIPHandlingPolicy(web_contents.get());
+  InitializeResponseBodyObservation(web_contents.get());
   web_contents->SetDelegate(native_lifecycle_.get());
   // As the delegate we route permission checks through this helper, so every
   // adopted WebContents (including extension background pages) needs one.
@@ -3531,6 +3533,19 @@ void WebContents::PrintCrossProcessSubframe(
   }
 }
 #endif
+
+void WebContents::StartResponseBodyObservation(gin::Arguments* args) {
+  electron::StartResponseBodyObservation(web_contents(), args);
+}
+
+v8::Local<v8::Promise> WebContents::ReadResponseBodyObservation(
+    const std::string& id, gin::Arguments* args) {
+  return electron::ReadResponseBodyObservation(web_contents(), id, args);
+}
+
+void WebContents::CloseResponseBodyObservation(const std::string& id) {
+  electron::CloseResponseBodyObservation(web_contents(), id);
+}
 
 SkRegion* WebContents::draggable_region() {
   return g_disable_draggable_regions || !draggable_region_
@@ -9113,6 +9128,12 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
           "_setConsoleMessageObserved")
       .SetMethod<&WebContents::LoadURL>("loadURL")
       .SetMethod<&WebContents::LoadURLWithResponse>("_loadURLWithResponse")
+      .SetMethod<&WebContents::StartResponseBodyObservation>(
+          "_startResponseBodyObservation")
+      .SetMethod<&WebContents::ReadResponseBodyObservation>(
+          "_readResponseBodyObservation")
+      .SetMethod<&WebContents::CloseResponseBodyObservation>(
+          "_closeResponseBodyObservation")
       .SetMethod<&WebContents::Reload>("reload")
       .SetMethod<&WebContents::ReloadIgnoringCache>("reloadIgnoringCache")
       .SetMethod<&WebContents::DownloadURL>("downloadURL")

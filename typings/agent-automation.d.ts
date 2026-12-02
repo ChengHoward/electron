@@ -1,4 +1,59 @@
 declare namespace Electron {
+  interface ResponseBodyObservationOptions {
+    scope?: 'current-document' | 'next-navigation';
+    navigationUrl?: string;
+    urls: string[];
+    methods?: string[];
+    mimeTypes?: string[];
+    format?: 'bytes' | 'utf8';
+    includeSubframes?: boolean;
+    documentOrigins?: string[];
+    maxBodyBytes?: number;
+    maxBufferedBytes?: number;
+    maxConcurrent?: number;
+    maxRequests?: number;
+    timeoutMs?: number;
+  }
+  interface ResponseBodyObservationStart {
+    type: 'response-start';
+    responseId: string;
+    documentToken: string;
+    url: string;
+    method: string;
+    mimeType: string;
+    statusCode: number;
+    contentDecoding: 'none-required' | 'network-service';
+  }
+  interface ResponseBodyObservationChunk {
+    type: 'chunk';
+    responseId: string;
+    sequence: number;
+    data?: Buffer;
+    text?: string;
+  }
+  interface ResponseBodyObservationEnd {
+    type: 'response-end';
+    responseId: string;
+    complete: boolean;
+    reason: string;
+    capturedBytes: number;
+    networkError: number;
+  }
+  interface ResponseBodyObservationClosed {
+    type: 'observer-end';
+    reason: string;
+  }
+  type ResponseBodyObservationEvent = ResponseBodyObservationStart |
+    ResponseBodyObservationChunk | ResponseBodyObservationEnd |
+    ResponseBodyObservationClosed;
+  interface ResponseBodyObserver extends AsyncIterableIterator<ResponseBodyObservationEvent> {
+    next(): Promise<IteratorResult<ResponseBodyObservationEvent>>;
+    close(): void;
+    return(): Promise<IteratorResult<ResponseBodyObservationEvent>>;
+  }
+  interface WebContents {
+    observeResponseBodies(options: ResponseBodyObservationOptions): ResponseBodyObserver;
+  }
   interface MouseEvent {
     target?: AgentTarget;
     type: string;
@@ -186,6 +241,9 @@ declare namespace Electron {
   }
 
   namespace Common {
+    type ResponseBodyObservationOptions = Electron.ResponseBodyObservationOptions;
+    type ResponseBodyObservationEvent = Electron.ResponseBodyObservationEvent;
+    type ResponseBodyObserver = Electron.ResponseBodyObserver;
     type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;
@@ -205,6 +263,9 @@ declare namespace Electron {
   }
 
   namespace Main {
+    type ResponseBodyObservationOptions = Electron.ResponseBodyObservationOptions;
+    type ResponseBodyObservationEvent = Electron.ResponseBodyObservationEvent;
+    type ResponseBodyObserver = Electron.ResponseBodyObserver;
     type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;
@@ -224,6 +285,9 @@ declare namespace Electron {
   }
 
   namespace CrossProcessExports {
+    type ResponseBodyObservationOptions = Electron.ResponseBodyObservationOptions;
+    type ResponseBodyObservationEvent = Electron.ResponseBodyObservationEvent;
+    type ResponseBodyObserver = Electron.ResponseBodyObserver;
     type WebRTCIPHandlingPolicy = Electron.WebRTCIPHandlingPolicy;
     type AutomationMouseEvent = Electron.AutomationMouseEvent;
     type AutomationTouchEvent = Electron.AutomationTouchEvent;

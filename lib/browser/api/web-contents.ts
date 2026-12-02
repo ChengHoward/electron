@@ -4,6 +4,7 @@ import {
   parseContentTypeFormat
 } from '@electron/internal/browser/guest-window-manager';
 import { IpcMainImpl } from '@electron/internal/browser/ipc-main-impl';
+import { createResponseBodyObserver } from '@electron/internal/browser/api/response-body-observer';
 import { parseFeatures } from '@electron/internal/browser/parse-features-string';
 import * as deprecate from '@electron/internal/common/deprecate';
 
@@ -19,6 +20,10 @@ import '@electron/internal/browser/api/session';
 // JavaScript implementations of WebContents.
 const binding = process._linkedBinding('electron_browser_web_contents');
 const { WebContents } = binding as { WebContents: { prototype: Electron.WebContents } };
+
+WebContents.prototype.observeResponseBodies = function (options: Electron.ResponseBodyObservationOptions) {
+  return createResponseBodyObserver(this, options);
+};
 
 function getWebFrame(contents: Electron.WebContents, frame: number | [number, number]) {
   let webFrame: Electron.WebFrameMain | undefined;

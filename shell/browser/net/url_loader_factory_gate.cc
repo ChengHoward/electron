@@ -12,6 +12,7 @@
 #include "base/memory/self_deleting.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
 #include "extensions/common/api/web_request/web_request_resource_type.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -27,6 +28,7 @@
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "shell/browser/api/electron_api_web_request.h"
 #include "shell/browser/electron_browser_context.h"
+#include "shell/browser/net/response_body_observer.h"
 #include "url/gurl.h"
 
 namespace electron {
@@ -311,12 +313,14 @@ class URLLoaderFactoryGate : public network::SelfDeletingURLLoaderFactory {
       mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
       mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
       mojo::PendingRemote<network::mojom::URLLoaderFactory> interceptor,
+      std::optional<ResponseObservationContext> observation,
       base::SelfDeletingPassKey key)
       : network::SelfDeletingURLLoaderFactory(std::move(receiver), key),
         state_(std::move(state)),
         browser_context_(std::move(browser_context)),
         render_process_id_(render_process_id),
         frame_routing_id_(frame_routing_id),
+        observation_(std::move(observation)),
         target_(std::move(target)),
         interceptor_(std::move(interceptor)) {
     target_.set_disconnect_handler(
@@ -336,6 +340,7 @@ class URLLoaderFactoryGate : public network::SelfDeletingURLLoaderFactory {
       mojo::PendingRemote<network::mojom::URLLoaderClient> client,
       const net::MutableNetworkTrafficAnnotationTag& traffic_annotation)
       override {
+    client = MaybeObserveResponseBody(observation_, request, std::move(client));
     switch (state_->RouteFor(request)) {
       case InterceptState::Route::kProxy:
         interceptor_->CreateLoaderAndStart(std::move(loader), request_id,
@@ -363,6 +368,7 @@ class URLLoaderFactoryGate : public network::SelfDeletingURLLoaderFactory {
   const base::WeakPtr<ElectronBrowserContext> browser_context_;
   const int render_process_id_;
   const int frame_routing_id_;
+  const std::optional<ResponseObservationContext> observation_;
   mojo::Remote<network::mojom::URLLoaderFactory> target_;
   mojo::Remote<network::mojom::URLLoaderFactory> interceptor_;
 };
@@ -409,10 +415,16 @@ void CreateURLLoaderFactoryGate(
     int frame_routing_id,
     mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
     mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
-    mojo::PendingRemote<network::mojom::URLLoaderFactory> interceptor) {
+    mojo::PendingRemote<network::mojom::URLLoaderFactory> interceptor,
+    bool document_response_observation) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   scoped_refptr<InterceptState> state(browser_context->intercept_state());
   auto weak_browser_context = browser_context->GetWeakPtr();
+  auto observation = document_response_observation
+                         ? CreateResponseObservationContext(
+                               content::RenderFrameHost::FromID(
+                                   render_process_id, frame_routing_id))
+                         : std::nullopt;
   content::GetIOThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(
@@ -421,16 +433,17 @@ void CreateURLLoaderFactoryGate(
              int render_process_id, int frame_routing_id,
              mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
              mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
-             mojo::PendingRemote<network::mojom::URLLoaderFactory>
-                 interceptor) {
+            mojo::PendingRemote<network::mojom::URLLoaderFactory>
+                interceptor,
+            std::optional<ResponseObservationContext> observation) {
             base::MakeSelfDeleting<URLLoaderFactoryGate>(
                 std::move(state), std::move(browser_context), render_process_id,
                 frame_routing_id, std::move(receiver), std::move(target),
-                std::move(interceptor));
+                std::move(interceptor), std::move(observation));
           },
           std::move(state), std::move(weak_browser_context), render_process_id,
           frame_routing_id, std::move(receiver), std::move(target),
-          std::move(interceptor)));
+          std::move(interceptor), std::move(observation)));
 }
 
 }  // namespace electron

@@ -1849,7 +1849,8 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
         static_cast<ElectronBrowserContext*>(browser_context),
         render_process_id, frame_host->GetRoutingID(),
         std::move(proxied_receiver), std::move(gate_to_network),
-        std::move(gate_to_proxy));
+        std::move(gate_to_proxy),
+        type == URLLoaderFactoryType::kDocumentSubResource);
     proxied_receiver = std::move(proxy_receiver);
     target_factory_remote = target.Unbind();
   }
