@@ -674,12 +674,15 @@ void ResponseObservationState::RevokeDocument(const std::string& token) {
         g_active_captures.fetch_sub(1, std::memory_order_relaxed);
       } else { ++it; }
     }
-    std::erase_if(queue_, [&](const auto& event) {
-      if (event.document != token) return false;
-      buffered_bytes_ -= event.data.size();
-      g_buffered_bytes.fetch_sub(event.data.size(), std::memory_order_relaxed);
-      return true;
-    });
+    for (auto it = queue_.begin(); it != queue_.end();) {
+      if (it->document == token) {
+        buffered_bytes_ -= it->data.size();
+        g_buffered_bytes.fetch_sub(it->data.size(), std::memory_order_relaxed);
+        it = queue_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   for (auto& cancel : cancellations) std::move(cancel).Run();
 }
