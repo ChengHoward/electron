@@ -56,7 +56,7 @@ struct ResponseObservationOptions {
 };
 
 struct ResponseObservationEvent {
-  base::Value::Dict details;
+  base::DictValue details;
   std::vector<uint8_t> data;
   std::string document;
 };

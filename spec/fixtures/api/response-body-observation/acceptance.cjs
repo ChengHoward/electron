@@ -89,6 +89,23 @@ async function pageFetch(contents, target, options = {}) {
     return {bytes:bytes.byteLength,sha256:digest,status:response.status};
   })()`);
 }
+async function pageXHR(contents, target, method) {
+  return contents.executeJavaScript(`new Promise((resolve,reject)=>{
+    const request=new XMLHttpRequest();
+    request.open(${JSON.stringify(method)},${JSON.stringify(target)});
+    request.responseType='arraybuffer';request.timeout=5000;
+    request.onerror=()=>reject(new Error('LOCAL_XHR_NETWORK_ERROR'));
+    request.ontimeout=()=>reject(new Error('LOCAL_XHR_TIMEOUT'));
+    request.onload=async()=>{
+      try{
+        const bytes=request.response;
+        const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');
+        resolve({bytes:bytes.byteLength,sha256:digest,status:request.status});
+      }catch(error){reject(error)}
+    };
+    request.send(${JSON.stringify(method === 'POST' ? 'local-xhr' : null)});
+  })`);
+}
 async function capture(contents, target, options = {}, fetchOptions = {}) {
   const observer = observed(contents, options);
   try {
@@ -171,6 +188,24 @@ async function main() {
   await check(CASES[2], () => withWindow(async wc => {
     const observer = observed(wc, { methods: ['POST'] });
     try { const events = eventsThrough(observer); await pageFetch(wc, origin + '/body?ignored=1'); const page = await pageFetch(wc, origin + '/body?post=1', { method: 'POST', body: 'local' }); const rows = await events; assert.equal(rows[0].method, 'POST'); assert.equal(hash(bytesOf(rows)), page.sha256); } finally { close(observer); }
+    const xhr = [];
+    for (const method of ['GET', 'POST']) {
+      const observer = observed(wc, { methods: [method] });
+      try {
+        const pending = eventsThrough(observer);
+        const ignored = method === 'GET' ? 'POST' : 'GET';
+        await pageXHR(wc, origin + '/body?xhr-ignored=' + ignored, ignored);
+        const page = await pageXHR(wc, origin + '/body?size=257&xhr=' + method, method);
+        const rows = await pending;
+        assert.equal(rows[0].method, method);
+        assert.equal(rows[0].url, origin + '/body?size=257&xhr=' + method);
+        assert.equal(page.status, 200);assert.equal(page.bytes, 257);
+        assert.equal(endsOf(rows)[0].complete, true);
+        assert.equal(hash(bytesOf(rows)), page.sha256);
+        xhr.push({ method, bytes: page.bytes, sha256: page.sha256, complete: true });
+      } finally { close(observer); }
+    }
+    return { fetchPost: true, xhr };
   }));
   await check(CASES[3], () => withWindow(async wc => {
     const result = await capture(wc, origin + '/redirect', { urls: [origin + '/redirect', origin + '/body*'], mimeTypes: ['application/octet-stream'] });

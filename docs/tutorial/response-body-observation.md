@@ -10,7 +10,10 @@ have 1..32 nonempty own string entries and may not be sparse.
 
 * `urls: string[]` is required. Entries begin with `http://` or `https://` and
   match the canonical complete response URL using `*` / `?` glob matching.
-  Redirects are matched again against their final URL and method.
+  The initial request URL and method must match to install observation. Redirects
+  are matched again against their final URL and method. To observe a redirected
+  response, filters must cover both the initial and final request. Matching only
+  the final URL does not retroactively observe an unmatched initial request.
 * `methods?: string[]` contains uppercase method tokens. Omission accepts any.
 * `mimeTypes?: string[]` matches the final response MIME using lowercase glob
   patterns such as `application/json` or `text/*`. Omission accepts any MIME.
