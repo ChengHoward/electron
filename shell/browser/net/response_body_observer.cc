@@ -272,7 +272,7 @@ class ObservationManager final : public base::SupportsUserData::Data,
       return;
     }
     if (pending_) {
-      pending_->Resolve(v8::Null(isolate_));
+      pending_->Resolve(v8::Null(isolate_).As<v8::Value>());
       pending_.reset();
     }
     auto* main = web_contents()->GetPrimaryMainFrame();
@@ -309,7 +309,7 @@ class ObservationManager final : public base::SupportsUserData::Data,
                                 weak_factory_.GetWeakPtr(), "timeout"));
     auto configuration = gin_helper::Dictionary::CreateEmpty(isolate_);
     configuration.Set("id", id_);
-    configuration.Set("format", state_->options().utf8 ? "utf8" : "bytes");
+    configuration.Set("format", std::string(state_->options().utf8 ? "utf8" : "bytes"));
     args->Return(configuration.GetHandle());
   }
 
@@ -317,7 +317,7 @@ class ObservationManager final : public base::SupportsUserData::Data,
     gin_helper::Promise<v8::Local<v8::Value>> promise(args->isolate());
     auto handle = promise.GetHandle();
     if (id != id_ || !state_) {
-      promise.Resolve(v8::Null(args->isolate()));
+      promise.Resolve(v8::Null(args->isolate()).As<v8::Value>());
     } else if (pending_) {
       promise.RejectWithErrorMessage("RESPONSE_OBSERVER_READ_PENDING");
     } else {
@@ -362,7 +362,7 @@ class ObservationManager final : public base::SupportsUserData::Data,
     auto promise = std::move(*pending_);
     pending_.reset();
     if (!event) {
-      promise.Resolve(v8::Null(isolate_));
+      promise.Resolve(v8::Null(isolate_).As<v8::Value>());
       return;
     }
     auto value = gin::ConvertToV8(isolate_, event->details);
