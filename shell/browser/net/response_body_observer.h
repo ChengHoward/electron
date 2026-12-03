@@ -61,7 +61,8 @@ struct ResponseObservationEvent {
   std::string document;
 };
 
-// Immutable, browser-created identity of the document that owns a factory.
+// Immutable observer-issued identity of the document that owns a factory.
+// This is not Blink's DocumentToken (which is unavailable at ReadyToCommit).
 // It must never be reconstructed from renderer request headers/origins.
 struct ResponseObservationDocument {
   std::string root;
@@ -90,6 +91,7 @@ class ResponseObservationState
   void SetCancel(uint64_t id, base::OnceClosure cancel);
   void BindRoot(std::string token, std::string origin);
   void AllowDocument(ResponseObservationDocument document);
+  void GrantDocument(const std::string& token);
   void RevokeDocument(const std::string& token);
   void Grant();
   void Close(std::string reason, bool explicit_close = false);
@@ -120,6 +122,7 @@ class ResponseObservationState
   std::string root_ GUARDED_BY(lock_);
   std::string root_origin_ GUARDED_BY(lock_);
   std::set<std::string> documents_ GUARDED_BY(lock_);
+  std::set<std::string> committed_documents_ GUARDED_BY(lock_);
   std::map<uint64_t, Body> bodies_ GUARDED_BY(lock_);
   std::deque<ResponseObservationEvent> queue_ GUARDED_BY(lock_);
   size_t buffered_bytes_ GUARDED_BY(lock_) = 0;

@@ -230,7 +230,22 @@ async function main() {
     const observer = observed(wc); try { const pending = observer.next(); await wc.loadURL(origin + '/page?new=1'); const result = await bound(pending, 'navigation close'); assert.equal(result.value.type, 'observer-end'); assert.equal(result.value.reason, 'navigation'); assert.equal((await observer.next()).done, true); } finally { close(observer); }
   }));
   await check(CASES[8], () => withWindow(async wc => {
-    const observer = observed(wc, { includeSubframes: true }); try { const pending = eventsThrough(observer); const page = await frameRequest(wc, origin, 'same'); assert.equal(page.bytes, 128); assert.equal(endsOf(await pending)[0].complete, true); } finally { close(observer); }
+    const observer = observed(wc, { includeSubframes: true });
+    try {
+      let pending = eventsThrough(observer);
+      const page = await frameRequest(wc, origin, 'same'); assert.equal(page.bytes, 128);
+      const first = await pending; assert.equal(endsOf(first)[0].complete, true);
+      pending = eventsThrough(observer);
+      await wc.executeJavaScript(`document.querySelector('iframe[data-token="same"]').src=${JSON.stringify(origin + '/frame?token=replacement')}`);
+      await until(() => wc.executeJavaScript("window.messages.find(x=>x.frameToken==='replacement')"), 'replacement frame original response');
+      const replaced = await pending; assert.equal(endsOf(replaced)[0].complete, true);
+      assert.notEqual(replaced[0].documentToken, first[0].documentToken, 'replacement must not reuse old factory authorization');
+      await wc.executeJavaScript("document.querySelector('iframe[data-token=\"same\"]').remove()");
+      pending = eventsThrough(observer);
+      const main = await pageFetch(wc, origin + '/body?after-frame-removal=1');
+      const mainEvents = await pending; assert.equal(mainEvents[0].url, origin + '/body?after-frame-removal=1');
+      assert.equal(endsOf(mainEvents)[0].complete, true); assert.equal(hash(bytesOf(mainEvents)), main.sha256);
+    } finally { close(observer); }
   }));
   await check(CASES[9], () => withWindow(async wc => {
     const observer = observed(wc, { urls: [otherOrigin + '/body*'], includeSubframes: true, documentOrigins: [otherOrigin] });

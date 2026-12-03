@@ -30,10 +30,14 @@ have 1..32 nonempty own string entries and may not be sparse.
   the next cross-document primary-main-frame navigation whose initial HTTP(S)
   URL matches, ignoring its fragment. Userinfo URLs are rejected. Redirects may
   remain within that origin; a different committed origin rejects the capture.
-  The browser binds navigation ID and the pending document's unguessable token
+  The browser binds navigation ID and an observer-issued unguessable document ID
   before first-script fetches. Data is held within the native budget until the
   matching navigation actually commits; errors and replacement navigations
   discard the held bytes. This does not initiate navigation itself.
+  `documentToken` is this observation subsystem's browser-owned identity, not
+  Blink's document token. Each cross-document replacement gets a fresh identity;
+  same-document navigation retains it. A pending subframe's events are also held
+  until that exact navigation commits, and cancellation discards its queued copy.
 * `includeSubframes?: boolean` defaults to false. Explicit true includes
   committed non-opaque HTTP(S) subframes belonging to the same primary document,
   including OOPIFs. Same-origin frames are allowed; other frame origins require

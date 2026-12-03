@@ -16,7 +16,6 @@
 #include "base/supports_user_data.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
-#include "content/browser/renderer_host/navigation_request.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_handle.h"
@@ -294,13 +293,17 @@ class ObservationManager final : public base::SupportsUserData::Data,
             }, weak_factory_.GetWeakPtr()));
     owner_->Set(state_);
     if (state_->options().scope == "current-document") {
-      state_->BindRoot(main->GetDocumentToken().ToString(),
-                       main->GetLastCommittedOrigin().Serialize());
+      const auto document = Document(main, false);
+      state_->BindRoot(document.token, document.origin);
+      bound_root_ = document.token;
       web_contents()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
         if (frame->GetMainFrame() == main &&
             frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
-            !frame->GetLastCommittedOrigin().opaque())
-          state_->AllowDocument(Document(frame));
+            !frame->GetLastCommittedOrigin().opaque()) {
+          auto current = Document(frame, false);
+          state_->AllowDocument(current);
+          state_->GrantDocument(current.token);
+        }
       });
       state_->Grant();
     }
@@ -341,16 +344,54 @@ class ObservationManager final : public base::SupportsUserData::Data,
   }
 
  private:
-  ResponseObservationDocument Document(content::RenderFrameHost* frame) const {
+  struct PendingDocument {
+    int64_t navigation_id;
+    ResponseObservationDocument document;
+  };
+
+  ResponseObservationDocument Document(content::RenderFrameHost* frame,
+                                       bool include_pending = true) {
+    const auto id = frame->GetGlobalId();
+    const auto pending = pending_documents_.find(id);
+    if (pending != pending_documents_.end() &&
+        (include_pending ||
+         (frame->IsActive() && frame->GetNavigationId() ==
+                                   pending->second.navigation_id)))
+      return pending->second.document;
+    const auto current = committed_documents_.find(id);
+    if (current != committed_documents_.end()) return current->second;
+    // Bootstrap only an already committed document. In particular, never read
+    // GetDocumentToken on a speculative/pending RFH or a NavigationRequest.
+    using Lifecycle = content::RenderFrameHost::LifecycleState;
+    if ((!frame->IsInLifecycleState(Lifecycle::kActive) &&
+         !frame->IsInLifecycleState(Lifecycle::kPrerendering) &&
+         !frame->IsInLifecycleState(Lifecycle::kInBackForwardCache)) ||
+        !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+        frame->GetLastCommittedOrigin().opaque())
+      return {};
     auto* main = frame->GetMainFrame();
-    const auto root = pending_documents_.find(main->GetGlobalId());
-    std::string root_token = root == pending_documents_.end()
-                                 ? main->GetDocumentToken().ToString()
-                                 : root->second.token;
-    const auto pending = pending_documents_.find(frame->GetGlobalId());
-    if (pending != pending_documents_.end()) return pending->second;
-    return {std::move(root_token), frame->GetDocumentToken().ToString(),
-            frame->GetLastCommittedOrigin().Serialize(), frame->IsInPrimaryMainFrame()};
+    const auto token = base::UnguessableToken::Create().ToString();
+    const auto root = frame == main ? token : Document(main, include_pending).token;
+    ResponseObservationDocument document{root, token,
+        frame->GetLastCommittedOrigin().Serialize(), frame == main};
+    committed_documents_.insert_or_assign(id, document);
+    return document;
+  }
+
+  void Revoke(const ResponseObservationDocument& document) {
+    if (state_ && !document.token.empty())
+      state_->RevokeDocument(document.token);
+  }
+
+  void CancelPending(int64_t navigation_id) {
+    for (auto it = pending_documents_.begin(); it != pending_documents_.end();) {
+      if (it->second.navigation_id == navigation_id) {
+        Revoke(it->second.document);
+        it = pending_documents_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   void Pump() {
@@ -393,8 +434,10 @@ class ObservationManager final : public base::SupportsUserData::Data,
     if (navigation->IsSameDocument()) return;
     if (auto* frame = content::RenderFrameHost::FromID(
             navigation->GetPreviousRenderFrameHostId())) {
-      if (state_) state_->RevokeDocument(frame->GetDocumentToken().ToString());
-      pending_documents_.erase(frame->GetGlobalId());
+      latest_navigations_.insert_or_assign(frame->GetGlobalId(),
+                                          navigation->GetNavigationId());
+      const auto current = committed_documents_.find(frame->GetGlobalId());
+      if (current != committed_documents_.end()) Revoke(current->second);
     }
     if (!state_ || !state_->active() || !navigation->IsInPrimaryMainFrame()) return;
     if (state_->armed() && !navigation_ &&
@@ -412,8 +455,15 @@ class ObservationManager final : public base::SupportsUserData::Data,
     if (!frame) return;
     auto origin = navigation->GetOriginToCommit();
     if (!origin || origin->opaque() || !navigation->GetURL().SchemeIsHTTPOrHTTPS()) return;
-    auto* request = content::NavigationRequest::From(navigation);
-    std::string token = request->GetDocumentToken().ToString();
+    // Blink's future document token has not been populated at this callback.
+    // Issue our own identity, keyed to the exact browser navigation, before
+    // its document factory can issue first-inline requests. Activation keeps
+    // the identity carried by the existing document's factory.
+    const auto id = frame->GetGlobalId();
+    const auto old = committed_documents_.find(id);
+    const auto token = navigation->IsPageActivation() && old != committed_documents_.end()
+                           ? old->second.token
+                           : base::UnguessableToken::Create().ToString();
     if (navigation->IsInPrimaryMainFrame() && state_ && state_->active() &&
         state_->armed() && navigation_ == navigation->GetNavigationId()) {
       const auto expected = url::Origin::Create(GURL(state_->options().navigation_url));
@@ -422,36 +472,97 @@ class ObservationManager final : public base::SupportsUserData::Data,
         return;
       }
       state_->BindRoot(token, origin->Serialize());
+      bound_root_ = token;
     }
     auto* main = frame->GetMainFrame();
-    const auto pending_root = pending_documents_.find(main->GetGlobalId());
-    const std::string root = navigation->IsInPrimaryMainFrame()
+    const std::string root = frame == main
                                  ? token
-                                 : (pending_root == pending_documents_.end()
-                                        ? main->GetDocumentToken().ToString()
-                                        : pending_root->second.token);
-    ResponseObservationDocument document{root, token, origin->Serialize(), navigation->IsInPrimaryMainFrame()};
-    pending_documents_.insert_or_assign(frame->GetGlobalId(), document);
+                                 : Document(main).token;
+    ResponseObservationDocument document{root, token, origin->Serialize(), frame == main};
+    const auto replaced = pending_documents_.find(id);
+    if (replaced != pending_documents_.end() &&
+        replaced->second.navigation_id != navigation->GetNavigationId())
+      Revoke(replaced->second.document);
+    pending_documents_.insert_or_assign(id, PendingDocument{
+        navigation->GetNavigationId(), document});
     if (state_) state_->AllowDocument(document);
   }
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (navigation->IsSameDocument()) return;
-    auto* frame = navigation->GetRenderFrameHost();
-    if (frame) pending_documents_.erase(frame->GetGlobalId());
+    auto* previous = content::RenderFrameHost::FromID(
+        navigation->GetPreviousRenderFrameHostId());
+    bool latest_navigation = false;
+    if (previous) {
+      const auto latest = latest_navigations_.find(previous->GetGlobalId());
+      if (latest != latest_navigations_.end() &&
+          latest->second == navigation->GetNavigationId()) {
+        latest_navigation = true;
+        latest_navigations_.erase(latest);
+      }
+    }
+    // GetRenderFrameHost itself CHECKs for early-cancelled navigations.
+    // Only access it after an actual commit; failures are keyed by nav id.
+    auto* frame = navigation->HasCommitted() ? navigation->GetRenderFrameHost() : nullptr;
+    ResponseObservationDocument committed;
+    if (frame && !navigation->IsErrorPage() &&
+        frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+        !frame->GetLastCommittedOrigin().opaque()) {
+      const auto pending = pending_documents_.find(frame->GetGlobalId());
+      if (pending != pending_documents_.end() &&
+          pending->second.navigation_id == navigation->GetNavigationId() &&
+          pending->second.document.origin == frame->GetLastCommittedOrigin().Serialize()) {
+        committed = pending->second.document;
+        const auto old = committed_documents_.find(frame->GetGlobalId());
+        if (old != committed_documents_.end() &&
+            old->second.token != committed.token)
+          Revoke(old->second);
+        committed_documents_.insert_or_assign(frame->GetGlobalId(), committed);
+        pending_documents_.erase(pending);
+        if (state_) state_->GrantDocument(committed.token);
+      }
+    } else if (frame) {
+      const auto old = committed_documents_.find(frame->GetGlobalId());
+      if (old != committed_documents_.end()) {
+        Revoke(old->second);
+        committed_documents_.erase(old);
+      }
+    }
+    CancelPending(navigation->GetNavigationId());
+    if (!navigation->HasCommitted() && latest_navigation &&
+        state_ && state_->active()) {
+      if (previous) {
+        const auto old = Document(previous, false);
+        state_->AllowDocument(old);
+        state_->GrantDocument(old.token);
+      }
+    }
     if (!state_ || !state_->active() || !navigation->IsInPrimaryMainFrame()) return;
     if (navigation_ == navigation->GetNavigationId()) {
-      if (!navigation->HasCommitted() || navigation->IsErrorPage()) {
+      if (committed.token.empty()) {
         Close("navigation-failed");
       } else {
         state_->Grant();
       }
+    } else if (state_->options().scope == "current-document" &&
+               committed.token != bound_root_) {
+      Close("navigation");
     }
   }
 
   void RenderFrameDeleted(content::RenderFrameHost* frame) override {
-    if (state_) state_->RevokeDocument(frame->GetDocumentToken().ToString());
-    pending_documents_.erase(frame->GetGlobalId());
+    const auto id = frame->GetGlobalId();
+    latest_navigations_.erase(id);
+    const auto pending = pending_documents_.find(id);
+    if (pending != pending_documents_.end()) {
+      Revoke(pending->second.document);
+      pending_documents_.erase(pending);
+    }
+    const auto current = committed_documents_.find(id);
+    if (current != committed_documents_.end()) {
+      Revoke(current->second);
+      committed_documents_.erase(current);
+    }
   }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
     Close("renderer-gone");
@@ -462,8 +573,11 @@ class ObservationManager final : public base::SupportsUserData::Data,
   scoped_refptr<ResponseObservationState> state_;
   v8::Isolate* isolate_ = nullptr;
   std::string id_;
+  std::string bound_root_;
   std::optional<int64_t> navigation_;
-  std::map<content::GlobalRenderFrameHostId, ResponseObservationDocument> pending_documents_;
+  std::map<content::GlobalRenderFrameHostId, PendingDocument> pending_documents_;
+  std::map<content::GlobalRenderFrameHostId, ResponseObservationDocument> committed_documents_;
+  std::map<content::GlobalRenderFrameHostId, int64_t> latest_navigations_;
   std::optional<gin_helper::Promise<v8::Local<v8::Value>>> pending_;
   base::OneShotTimer timer_;
   base::WeakPtrFactory<ObservationManager> weak_factory_{this};
@@ -656,10 +770,18 @@ void ResponseObservationState::BindRoot(std::string token, std::string origin) {
 
 void ResponseObservationState::AllowDocument(ResponseObservationDocument document) {
   base::AutoLock lock(lock_);
-  if (active_ && document.root == root_ &&
+  if (active_ && !document.token.empty() && document.root == root_ &&
       (document.main_frame || options_.include_subframes) &&
       (document.origin == root_origin_ || options_.document_origins.contains(document.origin)))
     documents_.insert(std::move(document.token));
+}
+
+void ResponseObservationState::GrantDocument(const std::string& token) {
+  {
+    base::AutoLock lock(lock_);
+    if (active_ && documents_.contains(token)) committed_documents_.insert(token);
+  }
+  notify_.Run();
 }
 
 void ResponseObservationState::RevokeDocument(const std::string& token) {
@@ -667,6 +789,7 @@ void ResponseObservationState::RevokeDocument(const std::string& token) {
   {
     base::AutoLock lock(lock_);
     documents_.erase(token);
+    committed_documents_.erase(token);
     for (auto it = bodies_.begin(); it != bodies_.end();) {
       if (it->second.document == token) {
         if (it->second.cancel) cancellations.push_back(std::move(it->second.cancel));
@@ -685,6 +808,7 @@ void ResponseObservationState::RevokeDocument(const std::string& token) {
     }
   }
   for (auto& cancel : cancellations) std::move(cancel).Run();
+  notify_.Run();
 }
 
 void ResponseObservationState::Grant() {
@@ -700,6 +824,7 @@ void ResponseObservationState::Close(std::string reason, bool explicit_close) {
     active_ = false;
     ClearQueue();
     documents_.clear();
+    committed_documents_.clear();
     for (auto& [id, body] : bodies_)
       if (body.cancel) cancellations.push_back(std::move(body.cancel));
     g_active_captures.fetch_sub(bodies_.size(), std::memory_order_relaxed);
@@ -712,12 +837,19 @@ void ResponseObservationState::Close(std::string reason, bool explicit_close) {
 
 bool ResponseObservationState::Read(std::optional<ResponseObservationEvent>* event) {
   base::AutoLock lock(lock_);
-  if (!queue_.empty() && (granted_ || !active_)) {
-    *event = std::move(queue_.front());
-    queue_.pop_front();
-    buffered_bytes_ -= (*event)->data.size();
-    g_buffered_bytes.fetch_sub((*event)->data.size(), std::memory_order_relaxed);
-    return true;
+  if (granted_ || !active_) {
+    // A pending child must not hold up already committed documents. Walking
+    // in queue order still preserves every response's start/chunk/end order.
+    for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+      if (!active_ || it->document.empty() ||
+          committed_documents_.contains(it->document)) {
+        *event = std::move(*it);
+        queue_.erase(it);
+        buffered_bytes_ -= (*event)->data.size();
+        g_buffered_bytes.fetch_sub((*event)->data.size(), std::memory_order_relaxed);
+        return true;
+      }
+    }
   }
   return !active_;
 }
