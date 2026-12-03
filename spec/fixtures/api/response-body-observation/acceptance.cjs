@@ -75,6 +75,28 @@ async function destroy(win) {
   await bound(new Promise(resolve => { wc.once('destroyed', resolve); win.destroy(); }), 'owned WebContents teardown', 5000);
   windows.delete(win);
 }
+async function closeServer() {
+  // A server's close callback can precede its sockets' own close events.
+  // Stop accepting first, then observe every tracked socket before destroying.
+  const serverClosing = server ? new Promise((resolve, reject) => {
+    server.close(error => {
+      if (error) reject(error);
+      else { serverClosed = true; resolve(); }
+    });
+  }) : Promise.resolve();
+  const tracked = [...sockets], listeners = [];
+  try {
+    const socketClosing = tracked.map(socket => new Promise(resolve => {
+      const listener = () => resolve();
+      socket.once('close', listener);
+      listeners.push([socket, listener]);
+    }));
+    for (const socket of tracked) socket.destroy();
+    await bound(Promise.all([serverClosing, ...socketClosing]), 'owned HTTP server and sockets teardown', 5000);
+  } finally {
+    for (const [socket, listener] of listeners) socket.removeListener('close', listener);
+  }
+}
 async function windowFor(ses, navigate = true) {
   const win = new BrowserWindow({ show: false, width: 640, height: 480,
     webPreferences: { session: ses || session.fromPartition('body-observer-' + (++serial)), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
@@ -313,8 +335,7 @@ async function main() {
   try { await main(); } catch (error) { failure = error; results.push({ name: CASES[results.length] || 'unexpected', ok: false, error: String(error.stack || error) }); }
   for (const observer of [...observers]) close(observer);
   await Promise.all([...windows].map(destroy)).catch(error => { failure ||= error; });
-  for (const socket of sockets) socket.destroy();
-  if (server) await new Promise(resolve => server.close(() => { serverClosed = true; resolve(); }));
+  await closeServer().catch(error => { failure ||= error; });
   const cleanup = { windows: BrowserWindow.getAllWindows().length, webContents: webContents.getAllWebContents().filter(wc => !wc.isDestroyed()).length, observers: observers.size, sockets: sockets.size, serverClosed };
   if (cleanup.windows || cleanup.webContents || cleanup.observers || cleanup.sockets || !serverClosed) failure ||= new Error('owned fixture cleanup incomplete');
   const summary = { suite: 'response-body-observation', status: failure ? 'failed' : 'passed', platform: process.platform, architecture: process.arch, runtimeVersions: { ...process.versions }, requiredCases: CASES, results, cleanup,
